@@ -27,3 +27,7 @@ ENV/
 htmlcov/
 .DS_Store
 Thumbs.db
+vault/
+.agents/skills/*
+!.agents/skills/lab-*/
+

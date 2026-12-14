@@ -37,6 +37,14 @@ Existing skill tools (`npx skills`, `runkids/skillshare`, `jiweiyeah/Skills-Mana
 
 ## 60-Second Quickstart
 
+### Option A — Zero-Git / Zero-Install (Recommended for non-developers & everyday Agent users)
+1. Click **Code → Download ZIP** on GitHub and unzip into any folder (e.g. `D:\MySkillLab`).
+2. Open that folder directly in **Antigravity, Claude Code, Cursor, or Codex**.
+3. **Just start talking** — you don't even have to ask it to initialize first! Say *"Help me organize the skills on my computer"* or paste any GitHub skill URL.
+   - The built-in `AGENTS.md`, `CLAUDE.md`, `run.py`, and 6 `lab-*` meta-skills auto-detect Python (offering 1-click install if missing), silently initialize `./vault/` in <1s, download GitHub repos via pure Python ZIP fallback (0 Git required), and keep you in the same folder with zero window switching.
+   - To upgrade later, simply copy your `./vault/` folder into a freshly unzipped release.
+
+### Option B — Developer CLI (`git clone` + `pip install`)
 **Zero third-party Python dependencies** (Python 3.11+, works on Windows, macOS, and Linux):
 
 ```bash
@@ -44,14 +52,14 @@ git clone <your-repo-url> skill-lab
 cd skill-lab
 pip install --no-build-isolation -e .
 
-# 1. Initialize your personal skill vault anywhere (keeps this engine repo 100% clean!)
+# 1. Initialize your personal skill vault anywhere (or use `./vault`)
 skill-lab init
 
 # Or try a 10-second zero-risk demo workspace first:
 skill-lab demo ./demo-vault
 ```
 
-`skill-lab init` interactively lets you pick your vault folder (e.g. `~/my-skill-lab` or `D:\my-skill-vault`), auto-detects installed AI Agent directories (Antigravity, Claude Code, Cursor, Codex, `.agents`), installs 5 built-in `lab-*` management meta-skills, and saves your default workspace pointer to `~/.skill-lab/config.json`.
+`skill-lab init` interactively lets you pick your vault folder, auto-detects installed AI Agent directories (Antigravity, Claude Code, Cursor, Codex, `.agents`), installs 6 built-in `lab-*` management meta-skills, and saves your default workspace pointer to `~/.skill-lab/config.json`.
 
 ---
 

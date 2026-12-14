@@ -147,6 +147,15 @@ class WorkspacePaths:
 
     @property
     def agents_skills_dir(self) -> Path:
+        # When vault/ lives inside an unzipped/engine folder that already has run.py + .agents/skills,
+        # mount trial skills in the parent .agents/skills so the opened Agent sees them without switching folders.
+        parent = self.root.parent
+        if (
+            self.root.name == "vault"
+            and (parent / "run.py").is_file()
+            and (parent / ".agents" / "skills").is_dir()
+        ):
+            return parent / ".agents" / "skills"
         return self.root / ".agents" / "skills"
 
     def skill_dir(self, skill_id: str) -> Path:
@@ -177,6 +186,9 @@ def discover_upward(start: Path) -> Path | None:
     for candidate in (cur, *cur.parents):
         if is_workspace_root(candidate):
             return candidate
+        nested_vault = candidate / "vault"
+        if is_workspace_root(nested_vault):
+            return nested_vault
     return None
 
 

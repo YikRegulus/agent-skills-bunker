@@ -154,10 +154,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_wi.add_argument("--force", action="store_true")
 
     # import-local
-    p_il = sub.add_parser("import-local", parents=[common], help="Import a skill from a local folder")
-    p_il.add_argument("path", help="Path to skill folder or SKILL.md")
+    p_il = sub.add_parser("import-local", parents=[common], help="Import a skill from a local folder or .zip archive")
+    p_il.add_argument("path", help="Path to skill folder, SKILL.md, or .zip archive")
     p_il.add_argument("--id", dest="skill_id", default=None)
     p_il.add_argument("--category", default=None)
+    p_il.add_argument("--all", dest="import_all", action="store_true", help="Batch import all skills inside a .zip archive")
     p_il.add_argument("--force", action="store_true")
 
     # import-git
@@ -501,7 +502,12 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
         return (res, f"Wishlist import finished: {res['imported_count']} imported, {res['failed_count']} failed/skipped.")
 
     if cmd == "import-local":
-        res = import_local(ws, args.path, skill_id=args.skill_id, category=args.category, force=args.force)
+        res = import_local(
+            ws, args.path, skill_id=args.skill_id, category=args.category, import_all=args.import_all, force=args.force
+        )
+        if "imported" in res:
+            ids = ", ".join(x["id"] for x in res["imported"])
+            return (res, f"Imported {res['imported_count']} skill(s) from zip: {ids}")
         return (res, f"Imported `{res['id']}` (risk={res['risk_level']}, os={res['os_compat']}, license={res['license']}, ~{res['metadata_tokens']} meta / ~{res['total_bundle_tokens']} bundle tok)")
 
     if cmd == "import-git":

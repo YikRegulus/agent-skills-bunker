@@ -42,7 +42,8 @@ class TestInitAndAuditor(unittest.TestCase):
         self.assertTrue((vault_a / ".skill-lab-root").is_file())
         self.assertTrue((vault_a / "CATALOG.md").is_file())
         self.assertTrue((vault_a / "index" / "dashboard.html").is_file())
-        self.assertEqual(len(res_a["meta_skills_installed"]), 5)
+        self.assertEqual(len(res_a["meta_skills_installed"]), 6)
+        self.assertTrue((vault_a / ".agents" / "skills" / "lab-bootstrap" / "SKILL.md").is_file())
         self.assertTrue((vault_a / ".agents" / "skills" / "lab-skill-recommender" / "SKILL.md").is_file())
 
         # Fallback to global default_workspace from unrelated cwd

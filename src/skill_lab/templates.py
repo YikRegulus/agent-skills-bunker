@@ -218,28 +218,62 @@ WORKSPACE_AGENTS_MD = """# Skill Lab — Agent 协作总纲
 """
 
 META_SKILLS: dict[str, str] = {
+    "lab-bootstrap": """---
+name: lab-bootstrap
+description: >-
+  Use this skill on first-time setup, when the user asks to initialize/setup skill-lab, OR
+  automatically whenever the workspace is not yet initialized (even if the user directly asks
+  to organize, import, audit, or recommend skills right after unzipping the project).
+---
+
+# Lab Bootstrap（零门槛开箱初始化与环境自愈）
+
+> **命令前缀约定**：若本机已安装 `skill-lab` 则直接用 `skill-lab`，否则直接使用根目录零安装启动器 `python run.py`（macOS/Linux 用 `python3 run.py`），**全程不需要安装 Git 或运行 `pip install`**。
+
+## 步骤 1：静默检查 Python 3.11+（缺失则主动帮用户装好）
+1. 执行 `python --version`（或 `python3 --version`）。
+2. 若未安装或版本 < 3.11：用通俗人话说明需要 Python 3.12 驱动安全体检与看板，征求用户同意后直接调用系统包管理器安装：
+   - Windows：`winget install -e --id Python.Python.3.12`
+   - macOS：`brew install python@3.12`
+   - Linux：`sudo apt-get update && sudo apt-get install -y python3`
+
+## 步骤 2：判断是否需要隐式初始化
+1. 检查当前目录下是否存在 `vault/.skill-lab-root`，或执行 `python run.py workspace show --json` 查看是否已有激活工作区。
+2. **情况 A（用户没提初始化，直接说了具体任务如“帮我整理 skill / 看看这个链接”）**：
+   - 立刻自动执行 `python run.py init ./vault --set-default --json`；
+   - 一句话告知“已为你自动在 `./vault/` 创建好个人技能库”，**紧接着在当前回合直接完成用户的实际请求**，不要中断！
+3. **情况 B（用户明确说“帮我初始化 / 设置项目”）**：
+   - 确认技能库存放路径（默认推荐当前目录下的 `./vault/`，与源码隔离，将来下新版 ZIP 只需把 `vault/` 整夹拷走即可无损升级；也支持用户指定任意其他文件夹）；
+   - 执行 `python run.py init <path> --set-default --json`（如电脑装了 Git 且用户想私有仓库备份，可加 `--git`）；
+   - 展示自动探测到的本机 AI 工具目录（Antigravity / Claude Code / Cursor / Codex / `.agents`），询问是否要：
+     1) 一键逆向收编电脑里已散落的历史 Skill（`ingest --from <target>`）；
+     2) 或先生成 3 个示范 Skill 体验离线看板（双击打开 `vault/index/dashboard.html`）。
+""",
     "lab-intake-analyzer": """---
 name: lab-intake-analyzer
 description: >-
-  Use this skill when the user wants to collect, scan, import, triage, or statically analyze
-  external AI Agent Skills (from GitHub URLs, repos, npx skills, local folders, wishlist, or
-  existing global directories) to understand what they do, how to trigger them, and whether they are safe.
+  Use this skill when the user wants to collect, scan, import, triage, organize, or statically
+  analyze external AI Agent Skills (from GitHub URLs, repos, .zip archives, npx skills, local
+  folders, wishlist, or existing global directories) to understand what they do, how to trigger
+  them, and whether they are safe.
 ---
 
 # Lab Intake Analyzer（入库、快筛与静态拆解）
 
+> **前置自检**：如果 `vault/.skill-lab-root` 尚未创建且无默认工作区，先按 `lab-bootstrap` 自动执行 `python run.py init ./vault --set-default` 后立刻继续（全局未装 `skill-lab` 时统一用 `python run.py` 代替 `skill-lab`）。
+
 ## 工作模式选择
 
 1. **批量快筛模式（Fast Triage）**：当 `inbox` 有多个新入库 Skill 或用户丢来一个合集仓库时：
-   - 若为合集仓库，先跑 `skill-lab import-git <url> --scan --json` 预览候选列表、Token 与安全风险，让用户挑或导入待测项；
+   - 若为合集仓库，先跑 `skill-lab import-git <url> --scan --json`（无 Git 时自动走纯 Python GitHub ZIP 下载）预览候选列表、Token 与安全风险，让用户挑或导入待测项；
    - 对每个 `inbox` Skill 快速浏览 `SKILL.md` 与安全体检，用 10 秒给出：一句话中文 `summary`、初步分类（遵循 `config/categories.json` 分层 ID 如 `life/*` / `work/*` / `engineering/*` / `agent/*`），水货直接建议 `rejected` 并写 `rejection_reason`，有潜力的再进入深挖。
 2. **精品深度拆解模式**：
-   - 如尚未入库，优先用 `skill-lab import-url` / `import-git` / `import-npx` / `import-local` / `ingest` 收编进冷库；
-   - 运行 `skill-lab audit <id> --json` 与 `skill-lab show <id> --json`，重点向用户用人话解读安全风险与平台/CLI/MCP 依赖；
+   - 如尚未入库，优先用 `import-url` / `import-git` / `import-npx` / `import-local`（原生支持 `.zip` 压缩包）/ `ingest --from` 收编进冷库；
+   - 运行 `audit <id> --json` 与 `show <id> --json`，重点向用户用人话解读安全风险与平台/CLI/MCP 依赖；
    - 通读 `upstream/SKILL.md` 及所有 `scripts/`、`references/`，补全 `library/<id>/reports/analysis.md`；
    - 同步生成结构化 `library/<id>/reports/eval_cases.json`（至少 3 条 `should_trigger` 正例、3 条 `should_not_trigger` 反例、1~2 条 `task_prompts`）；
    - 更新 `meta.json`：填写 `summary`、`category`、`tags`、`applicability`（`use_when`/`avoid_when`/`tech_stack`/`workflow_stage`/`skill_type`）、`caveats`，将状态推进为 `analyzed`、`eval_level` 设为 `L1`；
-   - 运行 `skill-lab reindex` 更新总表。
+   - 运行 `reindex` 更新总表（必要时加跑 `dashboard` 刷新离线 HTML 看板）。
 """,
     "lab-trial-evaluator": """---
 name: lab-trial-evaluator
@@ -250,6 +284,8 @@ description: >-
 ---
 
 # Lab Trial Evaluator（双轨实测与同类横评择优）
+
+> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python run.py init ./vault --set-default` 后继续（未全局安装时用 `python run.py` 代替 `skill-lab`）。
 
 ## 场景 A：单品双轨实测
 
@@ -285,6 +321,8 @@ description: >-
 
 # Lab Skill Customizer（双轨局部魔改与三方合并）
 
+> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python run.py init ./vault --set-default` 后继续（未全局安装时用 `python run.py` 代替 `skill-lab`）。
+
 ## 标准定制流程
 
 1. **严禁直接修改 `upstream/` 或 `base/`**。先运行 `skill-lab customize <id>`，自动派生 `base/`（只读基线）与 `custom/`（工作副本）。
@@ -318,6 +356,8 @@ description: >-
 
 # Lab Distributor（组包体检、分发同步与社区分享）
 
+> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python run.py init ./vault --set-default` 后继续（未全局安装时用 `python run.py` 代替 `skill-lab`）。
+
 ## 分发前必做体检
 
 1. 运行 `skill-lab target list --json` 确认可用全局或项目目标（支持单目标多 IDE 路径组）。
@@ -349,6 +389,8 @@ description: >-
 ---
 
 # Lab Skill Recommender（需求场景智能推荐与多槽配队）
+
+> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python run.py init ./vault --set-default` 后继续（未全局安装时用 `python run.py` 代替 `skill-lab`）。
 
 面对用户的真实需求场景（无论是个人生活规划、职场办公还是软件研发），严格按以下 4 步给出比“裸问大模型”更可靠、有实测背书的落地方案：
 

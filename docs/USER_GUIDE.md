@@ -17,57 +17,55 @@
 
 ---
 
-## 二、第 1 步：准备环境与从 Git 下载安装
+## 二、第 1 步：下载并启动（两种上手方式，非程序岗首选方式 A）
 
-### 1. 检查前置环境
-打开终端（Windows 用 PowerShell，macOS / Linux 用 Terminal），确认已安装 Python 3.11+ 和 Git：
+### 方式 A：零门槛开箱（强烈推荐非程序岗 — 不用装 Git、不用 `pip install`、甚至不用手动敲命令！）
 
-```powershell
-python --version   # 需要 Python 3.11 及以上（推荐 3.12 / 3.13）
-git --version      # 用于拉取 GitHub 上的 Skill 仓库
-```
-
-*(可选：如果你希望直接通过 `skills.sh` 生态拉取 skill，建议同时安装 Node.js 以支持 `npx skills`。)*
-
-### 2. 下载开源工具仓库并安装
-`skill-lab` 零第三方 Python 依赖，安装非常快：
-
-```powershell
-# 1. 下载工具代码仓库（这里只放工具引擎代码，以后你的个人 Skill 存在另外的自选文件夹里）
-git clone <仓库地址> skill-lab
-cd skill-lab
-
-# 2. 本地可编辑安装（安装后全局任意目录都能直接用 skill-lab 命令）
-python -m pip install --no-build-isolation -e .
-
-# 3. 验证安装成功
-skill-lab --version
-# 预期输出：skill-lab 0.1.0
-```
-
-> **提示**：以后工具发布新版本时，只需回到这个 `skill-lab` 代码目录执行 `git pull`，你个人文件夹里的所有 Skill 和评测记录完全不受影响、零冲突！
+1. **在 GitHub 页面点击绿色 `Code` → `Download ZIP`**，把压缩包下载到电脑上；
+2. **选择一个文件夹解压**，例如 `D:\我的AI技能库`（解压后里面会看到 `run.py`、`AGENTS.md`、`src/` 等文件）；
+3. **直接用你的 Agent 客户端（Antigravity / Claude Code / Cursor / Codex）打开这个解压后的文件夹**；
+4. **直接开口说话，想干嘛就说啥**——甚至不用专门说“帮我初始化”：
+   - 你可以直接说：**“帮我初始化这个项目”**（Agent 会引导你确认放在 `./vault/` 或自选文件夹，并询问要不要把电脑里已有 Skill 收编进来）；
+   - **或者直接说你的真实需求**，比如：**“帮我整理一下我电脑里以前装的 skill”** 或 **“帮我看看这个链接里的 skill 干嘛的、安不安全：`https://github.com/...`”**！
+   - *后台全自动发生的事*：
+     - Agent 通过根目录自带的 `AGENTS.md` + `lab-bootstrap` 自动检测你的 Python 环境（如果电脑没装 Python 3.11+，会主动征求你同意，调用 `winget`/`brew`/`apt` 帮你一键装好）；
+     - 检测到 `./vault/` 尚未创建时，**1 秒静默自动运行 `python run.py init ./vault --set-default`** 建好你的个人技能库，然后**当场立刻继续完成你的实际需求**；
+     - 你电脑完全没装 Git 也没关系——拉取 GitHub 仓库或子目录链接时会自动走纯 Python ZIP 下载通道，也支持直接把网上下载的 `.zip` 压缩包拖进来导入；
+     - **以后官方发布新版 ZIP 升级时**：只需把你旧文件夹里的 **`vault/` 整个文件夹复制进新版解压目录**，所有收集的 Skill、评分、横评报告和魔改记录 100% 无损保留！
 
 ---
 
-## 三、第 2 步：初始化并选择你的个人 Skills 管理文件夹
+### 方式 B：开发者命令行方式（`git clone` + 全局 `skill-lab` 命令）
 
-直接运行初始化向导：
+如果你习惯命令行、或想在任意终端目录直接敲 `skill-lab` 命令：
+
+1. 检查前置环境（Python 3.11+ 与 Git）：
+   ```powershell
+   python --version
+   git --version
+   ```
+   *(可选：如需直接拉取 `skills.sh` 生态包，建议同时安装 Node.js 以支持 `npx skills`。)*
+
+2. 下载开源工具仓库并本地可编辑安装（零第三方 Python 依赖）：
+   ```powershell
+   git clone <仓库地址> skill-lab
+   cd skill-lab
+   python -m pip install --no-build-isolation -e .
+   skill-lab --version
+   # 预期输出：skill-lab 0.1.0
+   ```
+   > **提示**：以后工具发新版时，回到这个 `skill-lab` 目录执行 `git pull` 即可，你的个人技能库（`./vault/` 或独立外部文件夹）完全隔离、零冲突。
+
+---
+
+## 三、第 2 步：认识初始化后的技能库文件夹与多库切换
+
+无论是方式 A 自动建在解压目录下的 **`./vault/`**，还是方式 B 手动运行 `skill-lab init` 自选外部目录（例如 `D:\my-skill-vault`），生成的目录结构完全一致：
 
 ```powershell
+# 开发者手动初始化到独立目录（可选）
 skill-lab init
-```
-
-终端会出现交互引导（以下是真实步骤演示）：
-
-```text
-Welcome to skill-lab! Let's choose a folder for your personal Skills vault.
-Skills vault folder [C:\Users\你的用户名\my-skill-lab]: D:\my-skill-vault
-Set as default workspace in ~/.skill-lab/config.json? [Y/n]: Y
-Initialize a standalone Git repo in this vault for private backup? [Y/n]: Y
-```
-
-### 你也可以用一条非交互命令直接初始化
-```powershell
+# 或非交互一键指定路径：
 skill-lab init D:\my-skill-vault --set-default --git
 ```
 

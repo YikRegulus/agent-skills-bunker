@@ -27,6 +27,14 @@
 
 ## 60 秒快速上手
 
+### 方式 A：零门槛开箱（强烈推荐非程序岗 — 不用装 Git、不用 `pip install`、不用手动初始化！）
+1. 在 GitHub 点击 **`Code → Download ZIP`**，解压到任意文件夹（如 `D:\我的AI技能库`）。
+2. 用 **Antigravity / Claude Code / Cursor / Codex** 直接打开这个解压文件夹。
+3. **直接说话提需求**（如“帮我整理电脑里的 skill”或直接丢一个 GitHub Skill 链接）：
+   - 根目录内置的 `AGENTS.md`、`CLAUDE.md`、`run.py` 与 6 个 `lab-*` 元 Skill 会自动检测 Python（缺失时主动询问帮你安装）、1 秒静默建好 `./vault/`、无 Git 时自动走纯 Python GitHub ZIP 通道拉取（也支持直接导入 `.zip` 压缩包），全程零切换窗口。
+   - 以后下新版 ZIP 升级时，把旧目录里的 `./vault/` 整个拷过去即 100% 无损保留数据！
+
+### 方式 B：开发者命令行方式（`git clone` + 全局命令）
 要求：Python 3.11+（零外部依赖）。
 
 ```bash
@@ -34,14 +42,14 @@ git clone <your-repo-url> skill-lab
 cd skill-lab
 pip install --no-build-isolation -e .
 
-# 1. 交互式选择你的个人技能管理文件夹（与开源引擎仓库完全隔离！）
+# 1. 交互式选择你的个人技能管理文件夹（或直接放 ./vault）
 skill-lab init
 
 # 或者先用 10 秒零风险演示模式体验完整功能：
 skill-lab demo ./demo-vault
 ```
 
-`skill-lab init` 会引导你指定存放所有 Skill 的管理目录（如 `D:\my-skill-vault` 或 `~/my-skill-lab`），自动探测电脑里已安装的 Antigravity / Claude Code / Cursor / Codex / `.agents` 目录，自动配置 5 个内置管理元 Skill，并把默认路径记入 `~/.skill-lab/config.json`。
+`skill-lab init` 会引导你指定存放所有 Skill 的管理目录（如 `D:\my-skill-vault` 或 `~/my-skill-lab`），自动探测电脑里已安装的 Antigravity / Claude Code / Cursor / Codex / `.agents` 目录，配置好 6 个内置管理元 Skill，并把默认路径记入 `~/.skill-lab/config.json`。
 
 ---
 

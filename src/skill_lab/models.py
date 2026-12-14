@@ -51,6 +51,7 @@ VALID_SKILL_TYPES = (
 )
 
 BUILTIN_META_SKILLS = (
+    "lab-bootstrap",
     "lab-intake-analyzer",
     "lab-trial-evaluator",
     "lab-skill-customizer",

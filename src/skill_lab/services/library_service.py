@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import re
+import shutil
 import subprocess
 import tempfile
 from typing import Any
 from urllib.parse import urlparse
 import urllib.request
+import zipfile
 
 from ..analyzer import compute_variant_metrics
 from ..auditor import check_local_cli_availability, detect_environment, scan_security
@@ -269,17 +272,75 @@ def _import_from_prepared_dir(
     }
 
 
+def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> Path:
+    """Safely extract a zip archive preventing Zip-Slip path traversal, unwrapping single top-level folder."""
+    dest_resolved = dest_dir.resolve()
+    dest_resolved.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for member in zf.infolist():
+            member_path = (dest_resolved / member.filename).resolve()
+            if dest_resolved != member_path and dest_resolved not in member_path.parents:
+                raise SkillLabError(f"Unsafe path in zip archive: {member.filename}")
+        zf.extractall(dest_resolved)
+
+    entries = [p for p in dest_resolved.iterdir() if p.name != "__MACOSX"]
+    if len(entries) == 1 and entries[0].is_dir():
+        return entries[0]
+    return dest_resolved
+
+
 def import_local(
     ws: WorkspacePaths,
     src_path: str | Path,
     *,
     skill_id: str | None = None,
     category: str | None = None,
+    import_all: bool = False,
     force: bool = False,
 ) -> dict[str, Any]:
     path = Path(src_path).expanduser().resolve()
     if not path.exists():
         raise SkillLabError(f"Source path does not exist: {path}")
+    if path.is_file() and path.suffix.lower() == ".zip":
+        with tempfile.TemporaryDirectory(prefix="skill_lab_zip_") as tmp:
+            extracted_root = _safe_extract_zip(path, Path(tmp) / "unzipped")
+            found = _find_skill_dirs_in_tree(extracted_root)
+            if not found:
+                raise SkillLabError(f"No SKILL.md found inside zip archive: {path}")
+            if len(found) == 1:
+                return _import_from_prepared_dir(
+                    ws,
+                    found[0],
+                    source={"type": "local", "url": str(path)},
+                    skill_id=skill_id,
+                    category=category,
+                    force=force,
+                    extra_license_roots=[extracted_root],
+                )
+            if not import_all:
+                names = [parse_skill_md(d / "SKILL.md").name or d.name for d in found[:15]]
+                raise SkillLabError(
+                    f"Zip archive contains {len(found)} skills ({', '.join(names)}...). "
+                    "Pass --all to batch import all skills from this zip."
+                )
+            imported: list[dict[str, Any]] = []
+            skipped: list[dict[str, Any]] = []
+            for sdir in found:
+                try:
+                    imported.append(
+                        _import_from_prepared_dir(
+                            ws,
+                            sdir,
+                            source={"type": "local", "url": str(path)},
+                            category=category,
+                            force=force,
+                            extra_license_roots=[extracted_root],
+                        )
+                    )
+                except DuplicateSkillError as exc:
+                    skipped.append({"path": sdir.name, "duplicate_of": exc.details.get("duplicate_of")})
+            return {"source_zip": str(path), "imported_count": len(imported), "imported": imported, "skipped_duplicates": skipped}
+
     if path.is_file() and path.name == "SKILL.md":
         path = path.parent
     return _import_from_prepared_dir(
@@ -292,13 +353,53 @@ def import_local(
     )
 
 
+def _download_github_zip(repo_url: str, dest: Path, ref: str | None = None) -> tuple[str, str]:
+    """Zero-Git fallback: download GitHub repo archive ZIP via stdlib urllib + zipfile."""
+    owner, repo = _extract_github_owner_repo(repo_url)
+    if not owner or not repo:
+        raise SkillLabError(
+            f"Git is not installed and `{repo_url}` is not a standard GitHub URL for ZIP fallback. "
+            "Install Git or download the repo as a .zip and run `skill-lab import-local <file.zip>`."
+        )
+    archive_base = os.environ.get("SKILL_LAB_GITHUB_ARCHIVE_BASE", "https://github.com").rstrip("/")
+    candidate_refs = [ref] if ref else ["main", "master"]
+    last_err: Exception | None = None
+
+    with tempfile.TemporaryDirectory(prefix="skill_lab_ghzip_") as tmp:
+        zip_file = Path(tmp) / "repo.zip"
+        for cand_ref in candidate_refs:
+            zip_url = f"{archive_base}/{owner}/{repo}/archive/refs/heads/{cand_ref}.zip"
+            try:
+                req = urllib.request.Request(zip_url, headers={"User-Agent": "skill-lab/0.1"})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    zip_file.write_bytes(resp.read())
+                extracted = _safe_extract_zip(zip_file, Path(tmp) / "extracted")
+                copy_directory(extracted, dest)
+                return (cand_ref, "")
+            except Exception as exc:
+                last_err = exc
+                continue
+    raise SkillLabError(f"Failed to download GitHub ZIP archive for {repo_url}: {last_err}")
+
+
 def _git_clone_shallow(repo_url: str, dest: Path, ref: str | None = None) -> tuple[str, str]:
+    has_git = shutil.which("git") is not None
+    owner, repo = _extract_github_owner_repo(repo_url)
+
+    if not has_git:
+        return _download_github_zip(repo_url, dest, ref=ref)
+
     cmd = ["git", "clone", "--depth", "1"]
     if ref:
         cmd.extend(["--branch", ref])
     cmd.extend([repo_url, str(dest)])
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
+        if owner and repo:
+            try:
+                return _download_github_zip(repo_url, dest, ref=ref)
+            except SkillLabError:
+                pass
         raise SkillLabError(f"git clone failed for {repo_url}: {(proc.stderr or proc.stdout).strip()}")
 
     commit_proc = subprocess.run(
@@ -321,7 +422,7 @@ def _git_clone_shallow(repo_url: str, dest: Path, ref: str | None = None) -> tup
 def scan_git(ws: WorkspacePaths, repo_url: str, *, ref: str | None = None) -> dict[str, Any]:
     """Shallow-clone a git repo into a temp dir and preview all candidate skills before importing."""
     with tempfile.TemporaryDirectory(prefix="skill_lab_scan_") as tmp:
-        clone_dir = Path(tmp) / "repo"
+        clone_dir = (Path(tmp) / "repo").resolve()
         actual_ref, commit = _git_clone_shallow(repo_url, clone_dir, ref=ref)
         skill_dirs = _find_skill_dirs_in_tree(clone_dir)
         candidates: list[dict[str, Any]] = []
@@ -365,7 +466,7 @@ def import_git(
 ) -> dict[str, Any]:
     owner, repo = _extract_github_owner_repo(repo_url)
     with tempfile.TemporaryDirectory(prefix="skill_lab_git_") as tmp:
-        clone_dir = Path(tmp) / "repo"
+        clone_dir = (Path(tmp) / "repo").resolve()
         actual_ref, commit = _git_clone_shallow(repo_url, clone_dir, ref=ref)
 
         targets: list[Path] = []
@@ -740,7 +841,7 @@ def update_upstream(ws: WorkspacePaths, skill_id: str) -> dict[str, Any]:
         tmp_path = Path(tmp)
         new_commit = src.get("commit", "")
         if stype == "git":
-            clone_dir = tmp_path / "repo"
+            clone_dir = (tmp_path / "repo").resolve()
             ref, new_commit = _git_clone_shallow(src["url"], clone_dir, ref=src.get("ref") or None)
             subpath = src.get("subpath") or ""
             new_src = (clone_dir / subpath).resolve() if subpath else clone_dir

@@ -83,8 +83,9 @@ def init_workspace(
     warnings: list[str] = []
     if is_engine_source_dir(root):
         warnings.append(
-            "Target directory appears to be the skill-lab engine source repo. "
-            "For open-source cleanliness, consider initializing your personal vault in a separate folder."
+            "Target directory is the skill-lab engine root. "
+            "Recommended: initialize inside `./vault` (e.g. `python run.py init ./vault --set-default`) "
+            "or a separate folder so engine updates and open-source publishing stay cleanly isolated."
         )
 
     for folder in (
