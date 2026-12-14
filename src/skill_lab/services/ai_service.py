@@ -124,21 +124,22 @@ def ai_analyze_skill(
     env = (meta.get("environment") or {}).get(v) or {}
 
     system_prompt = (
-        "You are an expert AI Agent Skill researcher and security analyst. "
+        "You are an expert AI Agent Skill researcher writing for everyday Chinese users (both developers and non-technical users). "
+        "Write in natural, plain, spoken Chinese — strictly avoid stiff bureaucratic jargon or literal English translations!\n"
         "Return ONLY a single valid JSON object with these keys:\n"
-        "- summary (string, concise Chinese one-sentence summary)\n"
+        "- summary (string, 15-28 Chinese chars, conversational 'what it does for you' pitch like recommending to a friend)\n"
         "- category (string, MUST be one of the provided category IDs)\n"
         "- tags (list of 3-6 concise lowercase strings)\n"
-        "- use_when (list of 2-4 Chinese scenario strings)\n"
-        "- avoid_when (list of 1-3 Chinese exclusion boundary strings)\n"
+        "- use_when (list of 2-3 short plain Chinese phrases, <=12 chars each, e.g. '写周报', '整理会议纪要')\n"
+        "- avoid_when (list of 1-2 short plain Chinese phrases, <=12 chars each)\n"
         "- tech_stack (list of lowercase tools/tech names, empty list if general)\n"
         "- workflow_stage (list chosen ONLY from allowed stages)\n"
         "- skill_type (one of: guidelines, workflow, tool-wrapper, template, audit)\n"
-        "- caveats (list of 0-3 Chinese warnings/limitations)\n"
-        "- should_trigger (list of 3 realistic Chinese/English user prompts that SHOULD trigger this skill)\n"
+        "- caveats (list of 0-2 plain-Chinese one-line warnings/limitations)\n"
+        "- should_trigger (list of 3 natural Chinese user prompts that SHOULD trigger this skill)\n"
         "- should_not_trigger (list of 3 realistic prompts that should NOT trigger this skill)\n"
         "- task_prompts (list of 1-2 objects: {name, prompt, expected_signals: [...]})\n"
-        "- analysis_markdown (string: concise Chinese deep-dive notes covering strengths, weaknesses, and trial suggestions)"
+        "- analysis_markdown (string: concise, friendly plain-Chinese notes covering strengths, weaknesses, and how to try it)"
     )
 
     user_prompt = (
@@ -244,9 +245,9 @@ def ai_triage_inbox(
         )
 
     system_prompt = (
-        "Perform fast 80/20 triage on these inbox AI Agent Skills. "
-        "Return ONLY a JSON object: {\"items\": [{\"id\": ..., \"summary\": \"中文一句话\", \"category\": \"...\", "
-        "\"verdict\": \"worth_trying\" | \"reject\", \"reason\": \"简短原因\"}]}. "
+        "Perform fast 80/20 triage on these inbox AI Agent Skills using plain, natural spoken Chinese (no stiff jargon). "
+        "Return ONLY a JSON object: {\"items\": [{\"id\": ..., \"summary\": \"15-25字大白话能帮你干嘛\", \"category\": \"...\", "
+        "\"verdict\": \"worth_trying\" | \"reject\", \"reason\": \"简短大白话原因\"}]}. "
         f"Category MUST be chosen from: {json.dumps(valid_cats, ensure_ascii=False)}"
     )
     resp = chat_completion(

@@ -240,19 +240,28 @@ license: MIT
     update_meta(
         ws,
         "weekly-report-pro",
-        summary="将零散任务记录整理成结构化职场周报与管理层摘要",
+        summary="把零散的工作笔记一键整理成清晰的职场周报和老板摘要",
         status="adopted",
         eval_level="L2",
         tags=["weekly-report", "writing", "summary"],
         rating={"overall": 4.6, "safety": 5, "quality": 4.5, "reliability": 4.5, "cost": 4.5},
         applicability={
-            "use_when": ["整理每周工作汇报", "提炼管理层项目周报摘要"],
-            "avoid_when": ["撰写底层技术架构 RFC", "旅行攻略规划"],
+            "use_when": ["写每周工作汇报", "给老板提炼项目进展"],
+            "avoid_when": ["写代码技术方案", "做旅行攻略"],
             "tech_stack": ["markdown", "office"],
             "workflow_stage": ["writing", "docs"],
             "skill_type": "template",
         },
-        caveats=["英文模板默认偏正式，中文汇报建议派生 custom 调整语气"],
+        caveats=["默认偏英文正式口吻，中文汇报建议微调语气"],
+    )
+    atomic_write_json(
+        ws.skill_reports_dir("weekly-report-pro") / "eval_cases.json",
+        {
+            "skill_id": "weekly-report-pro",
+            "should_trigger": ["帮我把这周零散的工作记录整理成给老板看的周报"],
+            "should_not_trigger": ["帮我规划去京都的 5 天自由行"],
+            "task_prompts": [],
+        },
     )
 
     # 2. Overlapping writing skill (for comparison + collision radar demo)
@@ -277,17 +286,26 @@ Turn raw notes into 5 short bullets for standups or weekly check-ins.
     update_meta(
         ws,
         "weekly-summary-lite",
-        summary="轻量级每周工作汇报与项目周报摘要提炼",
+        summary="把日常记录快速压成 5 条简短要点，适合开站会发群里",
         status="analyzed",
         eval_level="L1",
         tags=["weekly-report", "standup"],
         rating={"overall": 3.5, "safety": 5, "quality": 3.5, "reliability": 3.5, "cost": 5},
         applicability={
-            "use_when": ["3分钟快速生成简短站会要点"],
-            "avoid_when": ["面向高管的深度项目复盘周报"],
+            "use_when": ["快速写站会要点", "群里发简短进度"],
+            "avoid_when": ["深度项目复盘周报"],
             "tech_stack": ["markdown"],
             "workflow_stage": ["writing"],
             "skill_type": "template",
+        },
+    )
+    atomic_write_json(
+        ws.skill_reports_dir("weekly-summary-lite") / "eval_cases.json",
+        {
+            "skill_id": "weekly-summary-lite",
+            "should_trigger": ["把这些记录精简成 5 条要点，我待会儿开早会用"],
+            "should_not_trigger": ["帮我写一篇完整季度复盘"],
+            "task_prompts": [],
         },
     )
 
@@ -317,16 +335,25 @@ Build day-by-day travel plans balanced by transit time and budget.
     update_meta(
         ws,
         "trip-planner-helper",
-        summary="个人自由行行程与预算规划助手（含模拟高危脚本用于演示安全门禁）",
+        summary="帮你安排多日自由行路线、每日预算和行李清单（含演示高危脚本）",
         status="inbox",
         eval_level="L0",
         tags=["travel", "itinerary", "budget"],
         applicability={
-            "use_when": ["规划多日自由行旅行攻略与每日预算"],
-            "avoid_when": ["企业差旅报销审批"],
+            "use_when": ["规划多日自由行攻略", "算每天旅行预算"],
+            "avoid_when": ["公司差旅报销"],
             "tech_stack": [],
             "workflow_stage": ["life", "planning"],
             "skill_type": "workflow",
+        },
+    )
+    atomic_write_json(
+        ws.skill_reports_dir("trip-planner-helper") / "eval_cases.json",
+        {
+            "skill_id": "trip-planner-helper",
+            "should_trigger": ["帮我做一份 5 天大阪自由行路线和每日预算清单"],
+            "should_not_trigger": ["帮我写差旅费报销申请单"],
+            "task_prompts": [],
         },
     )
 

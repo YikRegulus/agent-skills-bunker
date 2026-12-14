@@ -22,4 +22,9 @@ description: >-
    - 通读 `upstream/SKILL.md` 及所有 `scripts/`、`references/`，补全 `library/<id>/reports/analysis.md`；
    - 同步生成结构化 `library/<id>/reports/eval_cases.json`（至少 3 条 `should_trigger` 正例、3 条 `should_not_trigger` 反例、1~2 条 `task_prompts`）；
    - 更新 `meta.json`：填写 `summary`、`category`、`tags`、`applicability`（`use_when`/`avoid_when`/`tech_stack`/`workflow_stage`/`skill_type`）、`caveats`，将状态推进为 `analyzed`、`eval_level` 设为 `L1`；
-   - 运行 `reindex` 更新总表（必要时加跑 `dashboard` 刷新离线 HTML 看板）。
+   - **🚨 大白话文案规范（非常重要，直接展示在看板卡片上）**：
+     - **`summary`（能帮你干嘛）**：限 **15~28 个中文字**，像**朋友口头安利**一样说人话，严禁翻译腔和官腔！（❌ “基于多维度规范实现结构化文档自动化处理” → ✅ “把零散的工作笔记一键整理成条理清晰的周报”）
+     - **`use_when`（什么时候用，2~3 条）**：每条 **≤ 12 字**，直接写具体日常动作（如“写周报/月报”、“整理会议纪要”）；
+     - **`avoid_when`（啥时候别用，1~2 条）**：每条 **≤ 12 字**（如“写代码或画图用不上”）；
+     - **`caveats`（避坑提醒）**：一句大白话（如“默认偏英文正式风，中文汇报建议微调语气”）；
+   - 运行 `reindex` 与 `dashboard` 刷新总表与离线看板。

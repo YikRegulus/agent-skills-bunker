@@ -49,7 +49,21 @@ def load_comparisons(ws: WorkspacePaths) -> list[dict[str, Any]]:
     return items
 
 
-def _active_variant_summary(meta: dict[str, Any]) -> dict[str, Any]:
+def _first_sample_prompt(ws: WorkspacePaths, skill_id: str) -> str:
+    ec_path = ws.skill_reports_dir(skill_id) / "eval_cases.json"
+    ec = read_json(ec_path, {}) or {}
+    triggers = ec.get("should_trigger") or []
+    if triggers and isinstance(triggers[0], str):
+        return triggers[0].strip()
+    return ""
+
+
+def _active_variant_summary(
+    ws: WorkspacePaths,
+    meta: dict[str, Any],
+    cat_labels: dict[str, str],
+    group_labels: dict[str, str],
+) -> dict[str, Any]:
     variant = meta.get("active_variant", "upstream")
     metrics_map = meta.get("metrics") or {}
     m = metrics_map.get(variant) or metrics_map.get("upstream") or metrics_map.get("custom") or {}
@@ -60,13 +74,19 @@ def _active_variant_summary(meta: dict[str, Any]) -> dict[str, Any]:
     rating = meta.get("rating") or {}
     curation = meta.get("curation") or {}
     source = meta.get("source") or {}
+    cat_id = meta.get("category", "other/uncategorized")
+    grp_id = cat_id.split("/", 1)[0] if "/" in cat_id else "other"
+    grp_cn = group_labels.get(grp_id, grp_id)
+    cat_cn = cat_labels.get(cat_id, cat_id.split("/")[-1])
 
     return {
         "id": meta["id"],
         "name": meta.get("name", meta["id"]),
         "summary": meta.get("summary", ""),
         "description": meta.get("description", ""),
-        "category": meta.get("category", "other/uncategorized"),
+        "sample_prompt": _first_sample_prompt(ws, meta["id"]),
+        "category": cat_id,
+        "category_label": f"{grp_cn} · {cat_cn}" if grp_cn != cat_cn else cat_cn,
         "tags": meta.get("tags", []),
         "status": meta.get("status", "inbox"),
         "eval_level": meta.get("eval_level", "L0"),
@@ -186,7 +206,10 @@ def _render_catalog_md(ws: WorkspacePaths, catalog: dict[str, Any]) -> str:
 def rebuild_index(ws: WorkspacePaths, *, generate_dashboard: bool = False) -> dict[str, Any]:
     metas = load_all_metas(ws)
     comparisons = load_comparisons(ws)
-    skills = [_active_variant_summary(m) for m in metas]
+    cat_cfg = read_json(ws.categories_config, default_categories_config()) or default_categories_config()
+    group_labels = {g["id"]: g["label"] for g in cat_cfg.get("groups", [])}
+    cat_labels = {c["id"]: c["label"] for c in cat_cfg.get("categories", [])}
+    skills = [_active_variant_summary(ws, m, cat_labels, group_labels) for m in metas]
 
     catalog = {
         "schema_version": 1,

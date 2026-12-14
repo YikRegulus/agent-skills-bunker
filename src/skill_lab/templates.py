@@ -273,7 +273,12 @@ description: >-
    - 通读 `upstream/SKILL.md` 及所有 `scripts/`、`references/`，补全 `library/<id>/reports/analysis.md`；
    - 同步生成结构化 `library/<id>/reports/eval_cases.json`（至少 3 条 `should_trigger` 正例、3 条 `should_not_trigger` 反例、1~2 条 `task_prompts`）；
    - 更新 `meta.json`：填写 `summary`、`category`、`tags`、`applicability`（`use_when`/`avoid_when`/`tech_stack`/`workflow_stage`/`skill_type`）、`caveats`，将状态推进为 `analyzed`、`eval_level` 设为 `L1`；
-   - 运行 `reindex` 更新总表（必要时加跑 `dashboard` 刷新离线 HTML 看板）。
+   - **🚨 大白话文案规范（非常重要，直接展示在看板卡片上）**：
+     - **`summary`（能帮你干嘛）**：限 **15~28 个中文字**，像**朋友口头安利**一样说人话，严禁翻译腔和官腔！（❌ “基于多维度规范实现结构化文档自动化处理” → ✅ “把零散的工作笔记一键整理成条理清晰的周报”）
+     - **`use_when`（什么时候用，2~3 条）**：每条 **≤ 12 字**，直接写具体日常动作（如“写周报/月报”、“整理会议纪要”）；
+     - **`avoid_when`（啥时候别用，1~2 条）**：每条 **≤ 12 字**（如“写代码或画图用不上”）；
+     - **`caveats`（避坑提醒）**：一句大白话（如“默认偏英文正式风，中文汇报建议微调语气”）；
+   - 运行 `reindex` 与 `dashboard` 刷新总表与离线看板。
 """,
     "lab-trial-evaluator": """---
 name: lab-trial-evaluator
@@ -881,6 +886,30 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
       transition: all 0.2s ease;
     }}
     .toast.show {{ opacity: 1; transform: translateY(0); }}
+    .sample-box {{
+      font-size: 12.5px; color: var(--accent); background: var(--accent-soft);
+      border: 1px solid var(--accent-border); border-radius: 10px; padding: 8px 11px;
+      line-height: 1.5;
+    }}
+    .summary-plain {{
+      font-size: 14.5px; font-weight: 500; color: var(--text); line-height: 1.6;
+    }}
+    .summary-fallback {{
+      font-size: 12.5px; color: var(--muted); background: var(--surface-soft);
+      border: 1px dashed var(--border-strong); border-radius: 9px; padding: 8px 11px;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }}
+    .plain-footer {{
+      display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted);
+      padding-top: 2px;
+    }}
+    .use-row {{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }}
+    .use-label {{ font-size: 12px; color: var(--muted); font-weight: 600; }}
+    details.tech-box {{
+      margin-top: 14px; background: var(--surface-soft); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 12px; font-size: 12.5px; color: var(--muted);
+    }}
+    details.tech-box summary {{ cursor: pointer; font-weight: 600; color: var(--text-body); }}
     code {{
       background: var(--surface-soft); border: 1px solid var(--border);
       padding: 1px 6px; border-radius: 5px; font-size: 12px;
@@ -912,26 +941,26 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
       <input id="q" type="search" placeholder="🔍 搜索 Skill 名称、中文简介、适用场景、技术栈、标签或分类..." />
       <select id="statusFilter">
         <option value="">全部状态</option>
-        <option value="adopted">adopted (已采纳)</option>
-        <option value="customized">customized (已魔改)</option>
-        <option value="trialing">trialing (试用中)</option>
-        <option value="analyzed">analyzed (已分析)</option>
-        <option value="inbox">inbox (待调研)</option>
-        <option value="rejected">rejected (已淘汰)</option>
-        <option value="archived">archived (已归档)</option>
+        <option value="adopted">已采纳</option>
+        <option value="customized">已自改</option>
+        <option value="trialing">试用中</option>
+        <option value="analyzed">已看懂</option>
+        <option value="inbox">刚收录（待看）</option>
+        <option value="rejected">已淘汰</option>
+        <option value="archived">已归档</option>
       </select>
       <select id="riskFilter">
-        <option value="">全部安全等级</option>
-        <option value="low">🟢 low (低风险)</option>
-        <option value="medium">🟡 medium (中风险)</option>
-        <option value="high">🔴 high (高危拦截)</option>
+        <option value="">全部安全状态</option>
+        <option value="low">✅ 安全放心</option>
+        <option value="medium">⚠️ 需留意</option>
+        <option value="high">🛑 高危已拦截</option>
       </select>
       <select id="evalFilter">
-        <option value="">全部证据等级</option>
-        <option value="L3">L3 实战验证</option>
-        <option value="L2">L2 沙箱实测</option>
-        <option value="L1">L1 静态拆解</option>
-        <option value="L0">L0 待调研</option>
+        <option value="">全部验证程度</option>
+        <option value="L3">实战靠谱</option>
+        <option value="L2">亲测可用</option>
+        <option value="L1">已看懂</option>
+        <option value="L0">刚收录</option>
       </select>
       <button class="reset-btn" onclick="resetFilters()">重置筛选</button>
     </div>
@@ -961,12 +990,23 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
       ["other", "📦 未分类"],
     ];
     const EVAL_LABELS = {{
-      L3: "L3 实战验证", L2: "L2 沙箱实测", L1: "L1 静态拆解", L0: "L0 待调研"
+      L3: "🏆 实战靠谱", L2: "👍 亲测可用", L1: "👀 已看懂", L0: "🆕 刚收录"
     }};
     const STATUS_LABELS = {{
-      adopted: "已采纳", customized: "已魔改", trialing: "试用中",
-      analyzed: "已分析", inbox: "待调研", rejected: "已淘汰", archived: "已归档"
+      adopted: "已采纳", customized: "已自改", trialing: "试用中",
+      analyzed: "已看懂", inbox: "待查看", rejected: "已淘汰", archived: "已归档"
     }};
+    const RISK_LABELS = {{
+      low: "✅ 安全放心", medium: "⚠️ 需留意", high: "🛑 高危拦截"
+    }};
+    const OS_LABELS = {{
+      cross_platform: "全平台通用", posix_shell: "仅 Mac/Linux 脚本", windows_only: "仅 Windows"
+    }};
+    function sizeLabel(metaTok, bundleTok) {{
+      if (metaTok <= 80 && bundleTok <= 2500) return "🪶 轻量";
+      if (metaTok <= 160 && bundleTok <= 8000) return "📦 适中";
+      return "🐘 偏大";
+    }}
 
     function esc(s) {{
       return String(s ?? "").replace(/[&<>"']/g, c => ({{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}}[c]));
@@ -1053,11 +1093,11 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
       const app = s.applicability || {{}};
       const rt = s.rating || {{}};
       const dims = [
-        ["综合推荐度", rt.overall],
-        ["Safety 安全", rt.safety],
-        ["Quality 增益", rt.quality],
-        ["Reliability 触发", rt.reliability],
-        ["Cost 性价比", rt.cost],
+        ["综合推荐", rt.overall],
+        ["安全放心度", rt.safety],
+        ["真实效果提升", rt.quality],
+        ["触发准确度", rt.reliability],
+        ["清爽性价比", rt.cost],
       ];
       const bars = dims.map(([name, val]) => {{
         const pct = val != null ? Math.min(100, Math.max(0, (Number(val) / 5) * 100)) : 0;
@@ -1070,41 +1110,47 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
       const listHtml = (arr, emptyText) => (arr && arr.length)
         ? arr.map(x => `<span class="chip">${{esc(x)}}</span>`).join("")
         : `<span class="sub">${{emptyText}}</span>`;
+      const catText = s.category_label || s.category || "未分类";
+      const osText = OS_LABELS[s.os_compat] || s.os_compat || "全平台通用";
       document.getElementById("modalBody").innerHTML = `
         <div class="modal-head">
           <h2>${{esc(s.id)}}</h2>
           <button class="close-btn" onclick="closeModal()">×</button>
         </div>
         <div class="badges" style="margin-bottom:12px">
-          <span class="badge g-${{groupOf(s.category)}}">${{esc(s.category)}}</span>
+          <span class="badge g-${{groupOf(s.category)}}">${{esc(catText)}}</span>
           <span class="badge b-accent">${{esc(STATUS_LABELS[s.status] || s.status)}}</span>
           <span class="badge b-purple">${{esc(EVAL_LABELS[s.eval_level] || s.eval_level)}}</span>
-          <span class="badge b-${{s.risk_level || 'low'}}">风险: ${{esc(s.risk_level || 'low')}}</span>
-          <span class="badge">变体: ${{esc(s.active_variant || 'upstream')}}</span>
-          <span class="badge">License: ${{esc(s.license || 'Unknown')}}</span>
+          <span class="badge b-${{s.risk_level || 'low'}}">${{esc(RISK_LABELS[s.risk_level] || "安全放心")}}</span>
+          <span class="badge">${{esc(osText)}}</span>
         </div>
-        <div class="summary">${{esc(s.summary || "暂无中文简介")}}</div>
+        <div class="summary-plain">${{esc(s.summary || "还没写大白话简介，可以在对话里直接让 AI 帮你通俗解读一下。")}}</div>
+        ${{s.sample_prompt ? `<div class="sample-box" style="margin-top:12px">💬 <b>试试这样对 AI 说：</b>“${{esc(s.sample_prompt)}}”</div>` : ""}}
         <div class="detail-sec">
-          <h4>原文 Description</h4>
-          <div class="sub" style="background:var(--surface-soft);padding:10px 12px;border-radius:10px;border:1px solid var(--border)">${{esc(s.description || "无")}}</div>
+          <h4>✅ 什么时候用它</h4>
+          <div class="chips">${{listHtml(app.use_when, "还没整理，可以让 AI 帮你总结")}}</div>
         </div>
         <div class="detail-sec">
-          <h4>4 维评分</h4>
+          <h4>🚫 什么时候别用它</h4>
+          <div class="chips">${{listHtml(app.avoid_when, "暂无限制")}}</div>
+        </div>
+        ${{(s.caveats && s.caveats.length) ? `<div class="detail-sec"><h4>⚠️ 避坑提醒</h4>${{s.caveats.map(c => `<div class="caveat" style="margin-top:6px">${{esc(c)}}</div>`).join("")}}</div>` : ""}}
+        <div class="detail-sec">
+          <h4>⭐ 实测评分</h4>
           ${{bars}}
         </div>
         <div class="detail-sec">
-          <h4>✅ 适用场景 (use_when)</h4>
-          <div class="chips">${{listHtml(app.use_when, "待补充")}}</div>
-        </div>
-        <div class="detail-sec">
-          <h4>🚫 不适用边界 (avoid_when)</h4>
-          <div class="chips">${{listHtml(app.avoid_when, "待补充")}}</div>
-        </div>
-        <div class="detail-sec">
-          <h4>标签与技术栈</h4>
+          <h4>🏷️ 相关标签</h4>
           <div class="chips">${{listHtml([...(s.tags || []), ...(app.tech_stack || [])], "暂无标签")}}</div>
         </div>
-        ${{(s.caveats && s.caveats.length) ? `<div class="detail-sec"><h4>⚠️ 注意事项 (caveats)</h4>${{s.caveats.map(c => `<div class="caveat" style="margin-top:6px">${{esc(c)}}</div>`).join("")}}</div>` : ""}}
+        <details class="tech-box">
+          <summary>🔧 查看技术参数与英文原文</summary>
+          <div style="margin-top:8px">
+            <div>分类路径：<code>${{esc(s.category)}}</code> · 当前版本：<code>${{esc(s.active_variant || 'upstream')}}</code> · 协议：<code>${{esc(s.license || 'Unknown')}}</code></div>
+            <div style="margin-top:4px">Token 占用：常驻 ~${{s.metadata_tokens || 0}} / 主文档 ~${{s.skill_md_tokens || 0}} / 全包 ~${{s.total_bundle_tokens || 0}}</div>
+            <div style="margin-top:8px;white-space:pre-wrap;line-height:1.5">${{esc(s.description || "无原文描述")}}</div>
+          </div>
+        </details>
       `;
       document.getElementById("modalBackdrop").classList.add("open");
     }}
@@ -1146,41 +1192,50 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
 
       grid.innerHTML = filtered.map(s => {{
         const grp = groupOf(s.category);
+        const catText = s.category_label || s.category || "未分类";
         const riskCls = "b-" + (s.risk_level || "low");
-        const score = s.overall_rating != null ? `★ ${{s.overall_rating}}` : "未评分";
-        const useWhen = ((s.applicability || {{}}).use_when || []).slice(0, 2);
-        const caveats = (s.caveats || []).map(c => `<div class="caveat">⚠️ ${{esc(c)}}</div>`).join("");
-        const sup = s.superseded_by ? `<div class="sup-note">↳ 已淘汰，建议改用 <b>${{esc(s.superseded_by)}}</b></div>` : "";
+        const riskText = RISK_LABELS[s.risk_level || "low"] || "✅ 安全放心";
+        const osText = OS_LABELS[s.os_compat] || "全平台通用";
+        const sizeText = sizeLabel(s.metadata_tokens || 0, s.total_bundle_tokens || 0);
+        const score = s.overall_rating != null ? `⭐ ${{s.overall_rating}} 分` : "";
+        const useWhen = ((s.applicability || {{}}).use_when || []).slice(0, 3);
+        const caveats = (s.caveats || []).map(c => `<div class="caveat">💡 提醒：${{esc(c)}}</div>`).join("");
+        const sup = s.superseded_by ? `<div class="sup-note">↳ 已淘汰，建议直接用 <b>${{esc(s.superseded_by)}}</b></div>` : "";
         const actCmd = `python run.py activate ${{s.id}}`;
         const depCmd = `python run.py deploy ${{s.id}} --to global-agents`;
+        const summaryBlock = s.summary
+          ? `<div class="summary-plain">${{esc(s.summary)}}</div>`
+          : `<div class="summary-fallback">⏳ 还没翻译成大白话（点详情可看原文，或在对话里说：帮我通俗介绍下 ${{esc(s.id)}}）— ${{esc(s.description || "")}}</div>`;
+        const sampleBlock = s.sample_prompt
+          ? `<div class="sample-box">💬 <b>试试问 AI：</b>“${{esc(s.sample_prompt)}}”</div>`
+          : "";
         return `<div class="card">
           <div class="card-head">
             <div class="title">${{esc(s.id)}}</div>
             <div class="badges">
               <span class="badge b-accent">${{esc(STATUS_LABELS[s.status] || s.status)}}</span>
-              <span class="badge ${{riskCls}}">${{esc(s.risk_level || "low")}}</span>
+              <span class="badge ${{riskCls}}">${{riskText}}</span>
             </div>
           </div>
           <div class="badges">
-            <span class="badge g-${{grp}}">${{esc(s.category || "other/uncategorized")}}</span>
-            <span class="badge b-purple">${{esc(EVAL_LABELS[s.eval_level] || s.eval_level || "L0")}}</span>
-            <span class="badge">${{score}}</span>
-            ${{s.active_variant === "custom" ? '<span class="badge b-accent">自改 custom</span>' : ''}}
-            ${{s.upstream_updated ? '<span class="badge b-medium">上游有更新</span>' : ''}}
+            <span class="badge g-${{grp}}">${{esc(catText)}}</span>
+            <span class="badge b-purple">${{esc(EVAL_LABELS[s.eval_level] || "🆕 刚收录")}}</span>
+            ${{score ? `<span class="badge">${{score}}</span>` : ""}}
+            ${{s.active_variant === "custom" ? '<span class="badge b-accent">已微调</span>' : ''}}
+            ${{s.upstream_updated ? '<span class="badge b-medium">有新版本</span>' : ''}}
           </div>
-          <div class="summary">${{esc(s.summary || s.description || "暂无简介")}}</div>
-          ${{useWhen.length ? `<div class="chips">${{useWhen.map(u => `<span class="chip">✓ ${{esc(u)}}</span>`).join("")}}</div>` : ""}}
-          <div class="meta-strip">
-            <span>常驻 <b>~${{s.metadata_tokens || 0}}</b> tok</span>
-            <span>全包 <b>~${{s.total_bundle_tokens || 0}}</b> tok</span>
-            <span>平台 <b>${{esc(s.os_compat || "cross_platform")}}</b></span>
-            <span>协议 <b>${{esc(s.license || "Unknown")}}</b></span>
-          </div>
+          ${{summaryBlock}}
+          ${{useWhen.length ? `<div class="use-row"><span class="use-label">适合：</span>${{useWhen.map(u => `<span class="chip">${{esc(u)}}</span>`).join("")}}</div>` : ""}}
+          ${{sampleBlock}}
           ${{caveats}}${{sup}}
+          <div class="plain-footer" title="常驻 ~${{s.metadata_tokens || 0}} tok · 全包 ~${{s.total_bundle_tokens || 0}} tok · 协议 ${{esc(s.license || 'Unknown')}}">
+            <span>${{sizeText}}</span>
+            <span>· ${{esc(osText)}}</span>
+          </div>
           <div class="cmd-bar">
             <button class="btn btn-primary" onclick="openDetail('${{esc(s.id)}}')">查看详情</button>
             <button class="btn" onclick="copyCmd('${{esc(actCmd)}}')">复制试用</button>
-            <button class="btn" onclick="copyCmd('${{esc(depCmd)}}')">复制分发</button>
+            <button class="btn" onclick="copyCmd('${{esc(depCmd)}}')">复制安装</button>
           </div>
         </div>`;
       }}).join("");
