@@ -8,7 +8,7 @@
 [English README](./README.md) · [**保姆级从零开始图文步骤指南 (docs/USER_GUIDE.md)**](./docs/USER_GUIDE.md) · [更新日志 (CHANGELOG.md)](./CHANGELOG.md)
 
 **一个零第三方依赖、跨平台、开箱即用的开源 AI Agent Skills 调度台与个人私有制品库。**
-无论你是软件开发者，还是把 AI Agent 当作**个人生活助手与职场工作助手**的日常用户，都可以先在冷库里把网上收集来的 Skill 集中**安全排雷、大白话看懂、隔离试射、同类横评择优、轻量微调、按场景智能配装**，再放心安装到全局或无痕装进具体项目。
+无论你是软件开发者，还是把 AI Agent 当作**个人生活助手与职场工作助手**的日常用户，都可以先通过该项目把网上收集来的 Skill 集中**安全排雷、大白话看懂、隔离测试、同类横评择优、轻量微调、按场景智能配装**，再放心安装到全局或无痕装进具体项目。
 
 ---
 
@@ -20,7 +20,7 @@
 
 1. 在 GitHub 点击 **`Code → Download ZIP`**，解压到任意文件夹（例如 `D:\AgentSkills调度台`）。
 2. 用 **Antigravity / Claude Code / Cursor / Codex** 直接打开这个解压后的文件夹。
-3. **直接说人话提需求**——丢一个 GitHub 链接、贴一段公众号/小红书看到的 Prompt，或者直接问：
+3. **直接说人话提需求**——丢一个 GitHub 链接、贴一段公众号/论坛看到的 Prompt，或者直接问：
    > “帮我整理电脑里已有的 skill” / “我要做这件事：…… 帮我推荐适合的 skill”
 
 背后全自动完成的一切：
@@ -34,7 +34,7 @@
 ```bash
 git clone https://github.com/YikRegulus/agent-skills-bunker.git
 cd agent-skills-bunker
-python -m pip install --no-build-isolation -e .
+python -m pip install -e .
 
 # 1. 初始化你的个人技能库（安装后同时提供 agent-skills-bunker 与短别名 skill-bunker）
 skill-bunker init
@@ -112,7 +112,7 @@ skill-bunker demo ./demo-vault
 ## 路线图
 
 - **Phase 1（当前 — v0.1.0）**：零依赖 Python 核心引擎 + CLI + 6 个内置管理元 Skill + 五道防误删回收站体系 + 6 环节双语支持 + 单文件离线 HTML 看板 + 三平台 CI。
-- **Phase 2（规划中）**：本地交互式 Web 工作台（直接封装无状态 `src/skill_bunker/services/*` 服务层，提供在线编辑、可视化三方 Diff 与一键操作体验）。
+- **Phase 2（规划中）**：本地交互式 Web 工作台（直接封装无状态 `src/agent_skills_bunker/services/*` 服务层，提供在线编辑、可视化三方 Diff 与一键操作体验）。
 
 ## 参与贡献与开源协议
 

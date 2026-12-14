@@ -75,7 +75,7 @@ def detect_local_agent_targets() -> list[dict[str, Any]]:
 
 
 def is_engine_source_dir(target_dir: Path) -> bool:
-    return (target_dir / "pyproject.toml").is_file() and (target_dir / "src" / "skill_bunker").is_dir()
+    return (target_dir / "pyproject.toml").is_file() and (target_dir / "src" / "agent_skills_bunker").is_dir()
 
 
 def init_workspace(

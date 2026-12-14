@@ -7,11 +7,11 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from skill_bunker.auditor import detect_environment, scan_security
-from skill_bunker.frontmatter import parse_skill_markdown_text
-from skill_bunker.fs_utils import atomic_write_json, atomic_write_text
-from skill_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths, resolve_workspace
-from skill_bunker.services.init_service import create_demo_workspace, init_workspace, show_workspace_status, use_workspace
+from agent_skills_bunker.auditor import detect_environment, scan_security
+from agent_skills_bunker.frontmatter import parse_skill_markdown_text
+from agent_skills_bunker.fs_utils import atomic_write_json, atomic_write_text
+from agent_skills_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths, resolve_workspace
+from agent_skills_bunker.services.init_service import create_demo_workspace, init_workspace, show_workspace_status, use_workspace
 
 
 class TestInitAndAuditor(unittest.TestCase):
@@ -166,7 +166,7 @@ tags: [react, nextjs]
     def test_cli_global_flags_before_and_after_subcommand(self) -> None:
         import contextlib
         import io
-        from skill_bunker.cli import main as cli_main
+        from agent_skills_bunker.cli import main as cli_main
 
         demo_dir = self.tmp_dir / "cli_demo"
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):

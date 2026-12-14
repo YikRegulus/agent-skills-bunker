@@ -34,7 +34,7 @@ Requires **Python 3.11+** (zero third-party runtime dependencies):
 ```bash
 git clone https://github.com/YikRegulus/agent-skills-bunker.git
 cd agent-skills-bunker
-python -m pip install --no-build-isolation -e .
+python -m pip install -e .
 
 # 1. Initialize your personal skill vault anywhere (or use ./vault)
 # Both `agent-skills-bunker` and short alias `skill-bunker` are registered!
@@ -119,7 +119,7 @@ If not installed via `pip`, replace `skill-bunker` with `python skill_bunker.py`
 ## Roadmap
 
 - **Phase 1 (Current — v0.1.0)**: Zero-dependency Python core engine + CLI + 6 built-in Agent meta-skills + 5-layer soft-delete `.trash/` safety + 6-stage bilingual workflow + rich offline HTML dashboard + 3-OS CI.
-- **Phase 2 (Planned)**: Local interactive Web Workbench directly wrapping the stateless `src/skill_bunker/services/*` layer.
+- **Phase 2 (Planned)**: Local interactive Web Workbench directly wrapping the stateless `src/agent_skills_bunker/services/*` layer.
 
 ## Contributing & License
 

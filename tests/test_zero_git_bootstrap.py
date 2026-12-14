@@ -14,12 +14,12 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from skill_bunker.fs_utils import atomic_write_text
-from skill_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths, resolve_workspace
-from skill_bunker.services.activate_service import activate_skill, deactivate_skill
-from skill_bunker.services.deploy_service import deploy_skill, list_installed, target_add
-from skill_bunker.services.init_service import init_workspace
-from skill_bunker.services.library_service import (
+from agent_skills_bunker.fs_utils import atomic_write_text
+from agent_skills_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths, resolve_workspace
+from agent_skills_bunker.services.activate_service import activate_skill, deactivate_skill
+from agent_skills_bunker.services.deploy_service import deploy_skill, list_installed, target_add
+from agent_skills_bunker.services.init_service import init_workspace
+from agent_skills_bunker.services.library_service import (
     backup_vault,
     import_git,
     import_local,
@@ -28,7 +28,7 @@ from skill_bunker.services.library_service import (
     scan_git,
     update_meta,
 )
-from skill_bunker.templates import META_SKILLS
+from agent_skills_bunker.templates import META_SKILLS
 
 
 def _build_zip_bytes(entries: dict[str, str]) -> bytes:
@@ -178,7 +178,7 @@ class TestZeroGitBootstrap(unittest.TestCase):
         thread.start()
         try:
             os.environ["SKILL_BUNKER_GITHUB_ARCHIVE_BASE"] = f"http://127.0.0.1:{server.server_port}"
-            with patch("skill_bunker.services.library_service.shutil.which", return_value=None):
+            with patch("agent_skills_bunker.services.library_service.shutil.which", return_value=None):
                 scanned = scan_git(ws, "https://github.com/demo-org/awesome-skills")
                 self.assertEqual(scanned["count"], 2)
 

@@ -17,24 +17,24 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from skill_bunker.analyzer import detect_collisions
-from skill_bunker.auditor import detect_skill_language, scan_security
-from skill_bunker.fs_utils import assert_safe_child_dir, atomic_write_text, read_json
-from skill_bunker.models import SecurityGateError, SkillBunkerError, WorkspaceNotFoundError
-from skill_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths, resolve_workspace, set_default_workspace
-from skill_bunker.services.activate_service import activate_skill
-from skill_bunker.services.compare_service import compare_skills
-from skill_bunker.services.customize_service import customize_skill, reset_custom
-from skill_bunker.services.deploy_service import (
+from agent_skills_bunker.analyzer import detect_collisions
+from agent_skills_bunker.auditor import detect_skill_language, scan_security
+from agent_skills_bunker.fs_utils import assert_safe_child_dir, atomic_write_text, read_json
+from agent_skills_bunker.models import SecurityGateError, SkillBunkerError, WorkspaceNotFoundError
+from agent_skills_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths, resolve_workspace, set_default_workspace
+from agent_skills_bunker.services.activate_service import activate_skill
+from agent_skills_bunker.services.compare_service import compare_skills
+from agent_skills_bunker.services.customize_service import customize_skill, reset_custom
+from agent_skills_bunker.services.deploy_service import (
     deploy_skill,
     list_installed,
     pull_back,
     target_add,
     undeploy_skill,
 )
-from skill_bunker.services.index_service import rebuild_index
-from skill_bunker.services.init_service import init_workspace
-from skill_bunker.services.library_service import (
+from agent_skills_bunker.services.index_service import rebuild_index
+from agent_skills_bunker.services.init_service import init_workspace
+from agent_skills_bunker.services.library_service import (
     check_updates,
     delete_skill,
     empty_trash,
@@ -48,8 +48,8 @@ from skill_bunker.services.library_service import (
     trash_list,
     update_meta,
 )
-from skill_bunker.services.profile_service import create_profile, delete_profile, edit_profile, list_profiles
-from skill_bunker.services.recommend_service import recommend_for_scenario
+from agent_skills_bunker.services.profile_service import create_profile, delete_profile, edit_profile, list_profiles
+from agent_skills_bunker.services.recommend_service import recommend_for_scenario
 
 
 def _make_zip_bytes(files: dict[str, str]) -> bytes:
@@ -329,7 +329,7 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
 
     def test_intake_fixes_npx_github_blob_full_dir_zero_git_updates_and_moved_workspace(self) -> None:
         # 1. Missing npx raises clear Chinese guidance instead of FileNotFoundError
-        with patch("skill_bunker.services.library_service.shutil.which", return_value=None):
+        with patch("agent_skills_bunker.services.library_service.shutil.which", return_value=None):
             with self.assertRaises(SkillBunkerError) as ctx:
                 import_npx(self.ws, "vercel-labs/agent-skills@react")
         self.assertIn("Node.js", ctx.exception.message)
@@ -351,7 +351,7 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         try:
             os.environ["SKILL_BUNKER_GITHUB_ARCHIVE_BASE"] = f"http://127.0.0.1:{port}"
             os.environ["SKILL_BUNKER_GITHUB_API_BASE"] = f"http://127.0.0.1:{port}"
-            with patch("skill_bunker.services.library_service.shutil.which", return_value=None):
+            with patch("agent_skills_bunker.services.library_service.shutil.which", return_value=None):
                 res = import_url(self.ws, "https://github.com/acme/tools/blob/dev/skills/my-tool/SKILL.md")
                 self.assertEqual(res["imported_count"], 1)
                 sid = res["imported"][0]["id"]

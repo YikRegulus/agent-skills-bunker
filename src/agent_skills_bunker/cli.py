@@ -1,4 +1,4 @@
-"""CLI entry point for skill-bunker (`skill-bunker` / `python -m skill_bunker`)."""
+"""CLI entry point for skill-bunker (`skill-bunker` / `python -m agent_skills_bunker`)."""
 
 from __future__ import annotations
 

@@ -40,8 +40,8 @@ Repository = "https://github.com/YikRegulus/agent-skills-bunker"
 Issues = "https://github.com/YikRegulus/agent-skills-bunker/issues"
 
 [project.scripts]
-agent-skills-bunker = "skill_bunker.cli:main"
-skill-bunker = "skill_bunker.cli:main"
+agent-skills-bunker = "agent_skills_bunker.cli:main"
+skill-bunker = "agent_skills_bunker.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

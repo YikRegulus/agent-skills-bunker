@@ -1,4 +1,4 @@
-"""Module entry point for `python -m skill_bunker`."""
+"""Module entry point for `python -m agent_skills_bunker`."""
 
 from __future__ import annotations
 

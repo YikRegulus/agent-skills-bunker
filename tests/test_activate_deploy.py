@@ -8,12 +8,12 @@ import subprocess
 import tempfile
 import unittest
 
-from skill_bunker.fs_utils import atomic_write_text, is_link_mount
-from skill_bunker.models import EXIT_SECURITY_GATE, SecurityGateError, SkillBunkerError
-from skill_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
-from skill_bunker.services.activate_service import activate_skill, deactivate_skill, list_active
-from skill_bunker.services.customize_service import customize_skill
-from skill_bunker.services.deploy_service import (
+from agent_skills_bunker.fs_utils import atomic_write_text, is_link_mount
+from agent_skills_bunker.models import EXIT_SECURITY_GATE, SecurityGateError, SkillBunkerError
+from agent_skills_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
+from agent_skills_bunker.services.activate_service import activate_skill, deactivate_skill, list_active
+from agent_skills_bunker.services.customize_service import customize_skill
+from agent_skills_bunker.services.deploy_service import (
     check_deployments,
     deploy_skill,
     pull_back,
@@ -21,9 +21,9 @@ from skill_bunker.services.deploy_service import (
     target_add,
     undeploy_skill,
 )
-from skill_bunker.services.doctor_service import run_doctor
-from skill_bunker.services.init_service import init_workspace
-from skill_bunker.services.library_service import import_local, review_risk
+from agent_skills_bunker.services.doctor_service import run_doctor
+from agent_skills_bunker.services.init_service import init_workspace
+from agent_skills_bunker.services.library_service import import_local, review_risk
 
 
 class TestActivateDeployAndDoctor(unittest.TestCase):

@@ -11,7 +11,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from skill_bunker.cli import main  # noqa: E402
+from agent_skills_bunker.cli import main  # noqa: E402
 
 if __name__ == "__main__":
     sys.exit(main())

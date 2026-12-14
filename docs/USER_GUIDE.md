@@ -50,7 +50,7 @@
    ```powershell
    git clone https://github.com/YikRegulus/agent-skills-bunker.git
    cd agent-skills-bunker
-   python -m pip install --no-build-isolation -e .
+   python -m pip install -e .
    skill-bunker --version
    # 预期输出：skill-bunker 0.1.0
    ```

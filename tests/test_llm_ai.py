@@ -10,11 +10,11 @@ import tempfile
 import threading
 import unittest
 
-from skill_bunker.fs_utils import atomic_write_text, read_json
-from skill_bunker.llm_client import LLM_API_KEY_ENV, LLM_BASE_URL_ENV, LLM_MODEL_ENV
-from skill_bunker.models import SkillBunkerError
-from skill_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
-from skill_bunker.services.ai_service import (
+from agent_skills_bunker.fs_utils import atomic_write_text, read_json
+from agent_skills_bunker.llm_client import LLM_API_KEY_ENV, LLM_BASE_URL_ENV, LLM_MODEL_ENV
+from agent_skills_bunker.models import SkillBunkerError
+from agent_skills_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
+from agent_skills_bunker.services.ai_service import (
     ai_analyze_skill,
     ai_compare_skills,
     ai_recommend,
@@ -23,8 +23,8 @@ from skill_bunker.services.ai_service import (
     llm_show_config,
     llm_test_connection,
 )
-from skill_bunker.services.init_service import init_workspace
-from skill_bunker.services.library_service import get_skill_detail, import_local
+from agent_skills_bunker.services.init_service import init_workspace
+from agent_skills_bunker.services.library_service import get_skill_detail, import_local
 
 
 class _MockLLMHandler(BaseHTTPRequestHandler):
