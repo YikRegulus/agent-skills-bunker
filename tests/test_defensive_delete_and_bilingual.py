@@ -17,24 +17,24 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from skill_lab.analyzer import detect_collisions
-from skill_lab.auditor import detect_skill_language, scan_security
-from skill_lab.fs_utils import assert_safe_child_dir, atomic_write_text, read_json
-from skill_lab.models import SecurityGateError, SkillLabError, WorkspaceNotFoundError
-from skill_lab.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths, resolve_workspace, set_default_workspace
-from skill_lab.services.activate_service import activate_skill
-from skill_lab.services.compare_service import compare_skills
-from skill_lab.services.customize_service import customize_skill, reset_custom
-from skill_lab.services.deploy_service import (
+from skill_bunker.analyzer import detect_collisions
+from skill_bunker.auditor import detect_skill_language, scan_security
+from skill_bunker.fs_utils import assert_safe_child_dir, atomic_write_text, read_json
+from skill_bunker.models import SecurityGateError, SkillBunkerError, WorkspaceNotFoundError
+from skill_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths, resolve_workspace, set_default_workspace
+from skill_bunker.services.activate_service import activate_skill
+from skill_bunker.services.compare_service import compare_skills
+from skill_bunker.services.customize_service import customize_skill, reset_custom
+from skill_bunker.services.deploy_service import (
     deploy_skill,
     list_installed,
     pull_back,
     target_add,
     undeploy_skill,
 )
-from skill_lab.services.index_service import rebuild_index
-from skill_lab.services.init_service import init_workspace
-from skill_lab.services.library_service import (
+from skill_bunker.services.index_service import rebuild_index
+from skill_bunker.services.init_service import init_workspace
+from skill_bunker.services.library_service import (
     check_updates,
     delete_skill,
     empty_trash,
@@ -48,8 +48,8 @@ from skill_lab.services.library_service import (
     trash_list,
     update_meta,
 )
-from skill_lab.services.profile_service import create_profile, delete_profile, edit_profile, list_profiles
-from skill_lab.services.recommend_service import recommend_for_scenario
+from skill_bunker.services.profile_service import create_profile, delete_profile, edit_profile, list_profiles
+from skill_bunker.services.recommend_service import recommend_for_scenario
 
 
 def _make_zip_bytes(files: dict[str, str]) -> bytes:
@@ -108,12 +108,12 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
             for k in (
                 GLOBAL_CONFIG_ENV,
                 HOME_ENV,
-                "SKILL_LAB_GITHUB_ARCHIVE_BASE",
-                "SKILL_LAB_GITHUB_API_BASE",
+                "SKILL_BUNKER_GITHUB_ARCHIVE_BASE",
+                "SKILL_BUNKER_GITHUB_API_BASE",
             )
         }
         os.environ[GLOBAL_CONFIG_ENV] = str(self.tmp_dir / "global_cfg.json")
-        for k in (HOME_ENV, "SKILL_LAB_GITHUB_ARCHIVE_BASE", "SKILL_LAB_GITHUB_API_BASE"):
+        for k in (HOME_ENV, "SKILL_BUNKER_GITHUB_ARCHIVE_BASE", "SKILL_BUNKER_GITHUB_API_BASE"):
             os.environ.pop(k, None)
 
         self.vault_dir = self.tmp_dir / "vault"
@@ -137,9 +137,9 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         return import_local(self.ws, src)["id"]
 
     def test_defensive_delete_locks_trash_restore_and_empty(self) -> None:
-        # 1. Protected lab-* meta-skill cannot be deleted
-        with self.assertRaises(SkillLabError):
-            delete_skill(self.ws, "lab-bootstrap", confirm_name="lab-bootstrap", force_unlock=True)
+        # 1. Protected bunker-* meta-skill cannot be deleted
+        with self.assertRaises(SkillBunkerError):
+            delete_skill(self.ws, "bunker-bootstrap", confirm_name="bunker-bootstrap", force_unlock=True)
 
         sid = self._add_local_skill("alpha-note", "Organize personal study notes.")
         partner = self._add_local_skill("beta-summary", "Summarize books cleanly.")
@@ -159,12 +159,12 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         self.assertTrue(self.ws.skill_dir(sid).is_dir())
 
         # 3. Mismatched confirm_name raises and touches nothing
-        with self.assertRaises(SkillLabError):
+        with self.assertRaises(SkillBunkerError):
             delete_skill(self.ws, sid, confirm_name="wrong-id", force_unlock=True)
         self.assertTrue(self.ws.skill_dir(sid).is_dir())
 
         # 4. Exact confirm without force_unlock is blocked by high-value locks
-        with self.assertRaises(SkillLabError):
+        with self.assertRaises(SkillBunkerError):
             delete_skill(self.ws, sid, confirm_name=sid, force_unlock=False)
         self.assertTrue(self.ws.skill_dir(sid).is_dir())
 
@@ -189,7 +189,7 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         rc_prev = reset_custom(self.ws, sid)
         self.assertTrue(rc_prev["dry_run"])
         self.assertTrue(self.ws.skill_variant_dir(sid, "custom").is_dir())
-        with self.assertRaises(SkillLabError):
+        with self.assertRaises(SkillBunkerError):
             reset_custom(self.ws, sid, confirm_name="nope")
         rc = reset_custom(self.ws, sid, confirm_name=sid)
         self.assertTrue(rc["reset"])
@@ -203,7 +203,7 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         et_prev = empty_trash(self.ws)
         self.assertTrue(et_prev["dry_run"])
         self.assertGreaterEqual(et_prev["count"], 1)
-        with self.assertRaises(SkillLabError):
+        with self.assertRaises(SkillBunkerError):
             empty_trash(self.ws, confirm_token="yes")
         et_done = empty_trash(self.ws, confirm_token="EMPTY-TRASH")
         self.assertTrue(et_done["emptied"])
@@ -213,11 +213,11 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         # Path Containment Fence refuses escaping paths and parent itself
         parent = self.tmp_dir / "managed_parent"
         parent.mkdir()
-        with self.assertRaises(SkillLabError):
+        with self.assertRaises(SkillBunkerError):
             assert_safe_child_dir(parent, parent)
-        with self.assertRaises(SkillLabError):
+        with self.assertRaises(SkillBunkerError):
             assert_safe_child_dir(parent / ".." / "outside", parent)
-        with self.assertRaises(SkillLabError):
+        with self.assertRaises(SkillBunkerError):
             assert_safe_child_dir(Path.home(), parent)
 
         sid = self._add_local_skill("deploy-guard", "Guard deployed files safely.")
@@ -226,13 +226,13 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         target_add(self.ws, "g-one", [str(shared_dir)], scope="global")
         target_add(self.ws, "g-bundle", [str(shared_dir), str(second_dir)], scope="global")
 
-        # Put an unmanaged wild skill directly on disk before using skill-lab
+        # Put an unmanaged wild skill directly on disk before using skill-bunker
         wild = shared_dir / "wild-legacy-tool"
         wild.mkdir(parents=True, exist_ok=True)
         atomic_write_text(wild / "SKILL.md", "---\nname: wild-legacy-tool\ndescription: Pre-existing wild skill.\n---\n\nBody.\n")
 
         # Undeploy refuses to touch unmanaged skill not in ledger
-        with self.assertRaises(SkillLabError):
+        with self.assertRaises(SkillBunkerError):
             undeploy_skill(self.ws, "wild-legacy-tool", "g-one")
         self.assertTrue((wild / "SKILL.md").is_file())
 
@@ -258,7 +258,7 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
 
         # User manually edits deployed copy -> drifted -> undeploy REFUSES unless --force!
         atomic_write_text(shared_dir / sid / "SKILL.md", "---\nname: deploy-guard\ndescription: User hand edit!\n---\n\nEdited!\n")
-        with self.assertRaises(SkillLabError):
+        with self.assertRaises(SkillBunkerError):
             undeploy_skill(self.ws, sid, "g-one", force=False)
         self.assertTrue((shared_dir / sid / "SKILL.md").is_file())
 
@@ -294,7 +294,7 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
 
         # If BOTH path 1 and path 2 drifted differently, pull_back asks for --path instead of guessing!
         atomic_write_text(p1 / sid / "SKILL.md", "---\nname: proj-helper\ndescription: Tuned in IDE A\n---\n\nExtra A rule.\n")
-        with self.assertRaises(SkillLabError):
+        with self.assertRaises(SkillBunkerError):
             pull_back(self.ws, sid, "dual-ide", apply=False)
 
         # Explicit --path + --sync-siblings commits IDE B edit into custom/ and aligns IDE A
@@ -318,7 +318,7 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         self.assertEqual(cp["resolved_skill_count"], 1)
         ep = edit_profile(self.ws, "my-app-core", description="Updated core", remove_skills=[sid])
         self.assertEqual(ep["resolved_skill_count"], 0)
-        with self.assertRaises(SkillLabError):
+        with self.assertRaises(SkillBunkerError):
             delete_profile(self.ws, "curated-all", confirm_name="curated-all")
         dp_prev = delete_profile(self.ws, "my-app-core")
         self.assertTrue(dp_prev["dry_run"])
@@ -329,8 +329,8 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
 
     def test_intake_fixes_npx_github_blob_full_dir_zero_git_updates_and_moved_workspace(self) -> None:
         # 1. Missing npx raises clear Chinese guidance instead of FileNotFoundError
-        with patch("skill_lab.services.library_service.shutil.which", return_value=None):
-            with self.assertRaises(SkillLabError) as ctx:
+        with patch("skill_bunker.services.library_service.shutil.which", return_value=None):
+            with self.assertRaises(SkillBunkerError) as ctx:
                 import_npx(self.ws, "vercel-labs/agent-skills@react")
         self.assertIn("Node.js", ctx.exception.message)
 
@@ -349,9 +349,9 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            os.environ["SKILL_LAB_GITHUB_ARCHIVE_BASE"] = f"http://127.0.0.1:{port}"
-            os.environ["SKILL_LAB_GITHUB_API_BASE"] = f"http://127.0.0.1:{port}"
-            with patch("skill_lab.services.library_service.shutil.which", return_value=None):
+            os.environ["SKILL_BUNKER_GITHUB_ARCHIVE_BASE"] = f"http://127.0.0.1:{port}"
+            os.environ["SKILL_BUNKER_GITHUB_API_BASE"] = f"http://127.0.0.1:{port}"
+            with patch("skill_bunker.services.library_service.shutil.which", return_value=None):
                 res = import_url(self.ws, "https://github.com/acme/tools/blob/dev/skills/my-tool/SKILL.md")
                 self.assertEqual(res["imported_count"], 1)
                 sid = res["imported"][0]["id"]

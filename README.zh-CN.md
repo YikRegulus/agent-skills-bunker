@@ -1,4 +1,4 @@
-# `skill-lab` — 面向研发与个人/职场助手的开源 AI Agent Skill 实验室
+# Agent Skills 调度台（`agent-skills-bunker`）
 
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![零第三方依赖](https://img.shields.io/badge/运行时依赖-零外部依赖(纯标准库)-16A34A)](#60-秒零门槛开箱)
@@ -7,8 +7,8 @@
 
 [English README](./README.md) · [**保姆级从零开始图文步骤指南 (docs/USER_GUIDE.md)**](./docs/USER_GUIDE.md) · [更新日志 (CHANGELOG.md)](./CHANGELOG.md)
 
-**一个零第三方依赖、跨平台、开箱即用的开源 AI Agent Skill 评测实验室与个人私有制品库。**
-无论你是软件开发者，还是把 AI Agent 当作**个人生活助手与职场工作助手**的日常用户，都可以先在冷库里把网上收集来的 Skill 集中**安全排雷、大白话看懂、隔离试用、同类横评择优、轻量微调、按场景智能配队**，再放心安装到全局或无痕装进具体项目。
+**一个零第三方依赖、跨平台、开箱即用的开源 AI Agent Skills 调度台与个人私有制品库。**
+无论你是软件开发者，还是把 AI Agent 当作**个人生活助手与职场工作助手**的日常用户，都可以先在冷库里把网上收集来的 Skill 集中**安全排雷、大白话看懂、隔离试射、同类横评择优、轻量微调、按场景智能配装**，再放心安装到全局或无痕装进具体项目。
 
 ---
 
@@ -18,13 +18,13 @@
 
 **不用装 Git、不用 `pip install`、不用配 API Key、甚至不用手动初始化：**
 
-1. 在 GitHub 点击 **`Code → Download ZIP`**，解压到任意文件夹（例如 `D:\我的AI技能库`）。
+1. 在 GitHub 点击 **`Code → Download ZIP`**，解压到任意文件夹（例如 `D:\AgentSkills调度台`）。
 2. 用 **Antigravity / Claude Code / Cursor / Codex** 直接打开这个解压后的文件夹。
 3. **直接说人话提需求**——丢一个 GitHub 链接、贴一段公众号/小红书看到的 Prompt，或者直接问：
    > “帮我整理电脑里已有的 skill” / “我要做这件事：…… 帮我推荐适合的 skill”
 
 背后全自动完成的一切：
-- 根目录内置的 `AGENTS.md`、`CLAUDE.md`、零安装启动器 `skill_lab.py` 和 **6 个 `lab-*` 管理元 Skill** 会静默检测 Python 3.11+（缺失或遇到 Windows 商店假占位符会主动询问帮你一键装好）、1 秒自动建好隔离的 `./vault/` 个人库，并在无 Git 环境下走纯 Python GitHub ZIP / API 通道拉取与检查更新。
+- 根目录内置的 `AGENTS.md`、`CLAUDE.md`、零安装启动器 `skill_bunker.py` 和 **6 个 `bunker-*` 管理元 Skill** 会静默检测 Python 3.11+（缺失或遇到 Windows 商店假占位符会主动询问帮你一键装好）、1 秒自动建好隔离的 `./vault/` 个人库，并在无 Git 环境下走纯 Python GitHub ZIP / API 通道拉取与检查更新。
 - 试用激活自动挂载在当前打开的目录内，**全程零切换窗口**；以后下新版 ZIP 只需把旧目录里的 `./vault/` 整夹拷走即可 100% 无损升级。
 
 ### 方式 B：开发者命令行（`git clone` + 全局命令）
@@ -32,22 +32,22 @@
 要求：Python 3.11+（**0 第三方运行时依赖**）：
 
 ```bash
-git clone https://github.com/<your-username>/skill-lab.git
-cd skill-lab
+git clone https://github.com/YikRegulus/agent-skills-bunker.git
+cd agent-skills-bunker
 python -m pip install --no-build-isolation -e .
 
-# 1. 初始化你的个人技能库（可指定任意目录，或直接放 ./vault）
-skill-lab init
+# 1. 初始化你的个人技能库（安装后同时提供 agent-skills-bunker 与短别名 skill-bunker）
+skill-bunker init
 
 # 或先用 10 秒零风险示范库体验离线看板与全部功能：
-skill-lab demo ./demo-vault
+skill-bunker demo ./demo-vault
 ```
 
 ---
 
 ## 日常最常用的 5 句话（零命令行直接用）
 
-打开你的技能库文件夹后，不用背任何命令，直接对宿主 Agent 说：
+打开你的调度台文件夹后，不用背任何命令，直接对宿主 Agent 说：
 
 | 你的真实场景 | 直接这样对 AI 说 |
 | :--- | :--- |
@@ -59,22 +59,29 @@ skill-lab demo ./demo-vault
 
 ---
 
-## 为什么做 `skill-lab`？核心亮点一览
+## 核心优势与能力全景
 
-现有工具（`npx skills`、`runkids/skillshare`、`jiweiyeah/Skills-Manager`）擅长**“决定要装之后怎么同步到各客户端”**；而 `skill-lab` 补齐了它们之前的**“冷库收纳 → 安全排雷 → 实测择优 → 三方魔改 → 场景推荐”**完整研发与策展闭环，并通过 `export-curated` 与它们无缝桥接：
+`agent-skills-bunker` 围绕“**安全隔离体检 → 试跑横评择优 → 三方轻量微调 → 精准调度分发**”打造了一套完整闭环：
 
-- **双模大模型架构**：
-  - **模式一（宿主 Agent 原生模式，0 API Key）**：通过 `AGENTS.md` + 6 个内置 `lab-*` 元 Skill 直接由你正在用的 AI 客户端驱动。
+- **冷库收纳 + 按需隔离试用**：网上搜罗的几十上百个 Skill 统一收入冷库 `vault/library/`（默认绝不加载进上下文、不浪费常驻 Token），试用谁才临时挂载谁，测完一键卸载。
+- **双模大模型架构（免 Key 对话 + 可选独立 API / Ollama）**：
+  - **模式一（宿主 Agent 原生模式，0 API Key）**：通过 `AGENTS.md` + 6 个内置 `bunker-*` 元 Skill 直接由你正在用的 AI 客户端驱动。
   - **模式二（可选独立 LLM / 本地 Ollama）**：支持 DeepSeek / Qwen / OpenAI / Gemini / OpenRouter / Ollama（`llm config --preset ...`），解锁无头批处理 `ai analyze / triage / compare / recommend`（密钥存于 `.gitignore` 忽略的 `config/llm.local.json`）。
 - **五道防误删安全体系（极度保守，拒绝误删）**：
   - 所有删除/瘦身/重置/卸载操作（`delete`、`prune-rejected`、`reset-custom`、`undeploy`、`profile delete`、`ingest --clean-source`）默认走**先复制校验、再移入 `vault/.trash/` 回收站**的软删除，随时支持 `trash restore <id>` 一键还原；
   - 默认只读预览（Dry-run）+ 精确敲出目标名称二次确认（`--confirm <exact-id>`）；
-  - `lab-*` 绝对禁删，⭐主力（`pinned`）、含 `custom/` 魔改或已外部部署的 Skill 默认上锁；`delete` 绝不越权删外部副本；`undeploy` 遇到手动改过的 `drifted` 副本直接拒删并提醒先 `pull-back` 回流。
+  - `bunker-*` 绝对禁删，⭐主力（`pinned`）、含 `custom/` 魔改或已外部部署的 Skill 默认上锁；`delete` 绝不越权删外部副本；`undeploy` 遇到手动改过的 `drifted` 副本直接拒删并提醒先 `pull-back` 回流。
 - **6 环节全链路中英双语体验**：
   - 中/英文双语 Prompt 注入与密钥外发高危安全门禁；自动探测 `en`/`zh`/`bilingual` 原文语种；中英混合触发评测；「原始描述 + 规范化意图」双通道跨语种冲突雷达；默认推荐「轻量双语壳」汉化保三方合并无冲突；`recommend --alt-query` 公平双语计分与大库 `catalog-brief` 分组精排。
+- **上游只读 + 真三方 Diff 局部微调**：
+  - `upstream/`、`base/`、`custom/` 三轨分离，上游发新版绝不覆盖你的本地微调，随时查看真三方差异并辅助合并；业务项目里顺手改顺手的版本也可 `pull-back` 反向回流回库。
+- **精准分发与无痕使用**：
+  - 支持多客户端聚合全局目标 `global-all`、`installed`（账本 + 磁盘实扫野生 Skill 统计真实常驻 Token），以及项目级 `--local-only` 无痕挂载（写入 `.git/info/exclude`，绝不污染团队 Git 状态）。
 - **明亮现代风单文件离线看板（`vault/index/dashboard.html`）**：
   - 每次变动自动刷新，支持浅色/深色切换、4 大类 × 18 子类与 ⭐主力 / 📍已安装 / 语种筛选；
   - 详情弹窗内置 **4 页签 Markdown 直读**（概览 / 深度分析 / 实测记录 / SKILL 原文），底部横评卡片**点击弹窗阅读全文**，多选勾对比，一键复制大白话指令给宿主 Agent。
+- **零版权风险分享 + 安全换机备份**：
+  - 支持声明式 `Skill Pack` 分享精选清单（只传来源、评分、推荐语和避坑提示，不二次分发第三方源码）；支持导出标准扁平目录与 `ATTRIBUTIONS.md`；内置 `backup` 一键打包换机（自动剔除 API 密钥、旧机路径与回收站并附恢复清单）。
 - **4 大类 × 18 子类显式分层分类**：
   - **个人生活（`life/*`）**：日常与出行规划、财务记账与消费决策、健康运动与饮食、学习笔记与知识管理
   - **职场办公（`work/*`）**：写作与文档处理、信息调研与资料整理、数据分析与表格报表、设计创意与多媒体、沟通协作与社媒运营、效率工具与项目管理
@@ -87,7 +94,7 @@ skill-lab demo ./demo-vault
 <summary><b>完整 CLI 速查表（点击展开 — 全部命令均支持 <code>--workspace &lt;dir&gt;</code> 与 <code>--json</code>）</b></summary>
 
 退出码约定：`0` 成功，`1` 错误，`2` 安全门禁拦截，`3` 内容去重冲突。
-未运行 `pip install` 时，直接把 `skill-lab` 换成 `python skill_lab.py` 即可运行。
+未运行 `pip install` 时，直接把 `skill-bunker` 换成 `python skill_bunker.py` 即可运行。
 
 - **初始化与多库切换**：`init` / `workspace show|use` / `demo`
 - **随手囤货与多通道入库**：`wish add|list|remove|import-all` / `import-url`（GitHub `/blob/.../SKILL.md` 自动拉取完整目录保住脚本）/ `import-git [--scan|--skill|--all]` / `import-npx` / `import-local`（目录与 `.zip`）/ `import-text`（粘贴正文入库）/ `ingest [--from]` / `new`
@@ -105,7 +112,7 @@ skill-lab demo ./demo-vault
 ## 路线图
 
 - **Phase 1（当前 — v0.1.0）**：零依赖 Python 核心引擎 + CLI + 6 个内置管理元 Skill + 五道防误删回收站体系 + 6 环节双语支持 + 单文件离线 HTML 看板 + 三平台 CI。
-- **Phase 2（规划中）**：本地交互式 Web 工作台（直接封装无状态 `src/skill_lab/services/*` 服务层，提供在线编辑、可视化三方 Diff 与一键操作体验）。
+- **Phase 2（规划中）**：本地交互式 Web 工作台（直接封装无状态 `src/skill_bunker/services/*` 服务层，提供在线编辑、可视化三方 Diff 与一键操作体验）。
 
 ## 参与贡献与开源协议
 

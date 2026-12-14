@@ -1,4 +1,4 @@
-"""Tests for Security Gate, lab-* protection, cross-platform link unmount safety, --local-only (.git/info/exclude), multi-path targets, sync/drift, pull-back, and doctor --fix."""
+"""Tests for Security Gate, bunker-* protection, cross-platform link unmount safety, --local-only (.git/info/exclude), multi-path targets, sync/drift, pull-back, and doctor --fix."""
 
 from __future__ import annotations
 
@@ -8,12 +8,12 @@ import subprocess
 import tempfile
 import unittest
 
-from skill_lab.fs_utils import atomic_write_text, is_link_mount
-from skill_lab.models import EXIT_SECURITY_GATE, SecurityGateError, SkillLabError
-from skill_lab.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
-from skill_lab.services.activate_service import activate_skill, deactivate_skill, list_active
-from skill_lab.services.customize_service import customize_skill
-from skill_lab.services.deploy_service import (
+from skill_bunker.fs_utils import atomic_write_text, is_link_mount
+from skill_bunker.models import EXIT_SECURITY_GATE, SecurityGateError, SkillBunkerError
+from skill_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
+from skill_bunker.services.activate_service import activate_skill, deactivate_skill, list_active
+from skill_bunker.services.customize_service import customize_skill
+from skill_bunker.services.deploy_service import (
     check_deployments,
     deploy_skill,
     pull_back,
@@ -21,9 +21,9 @@ from skill_lab.services.deploy_service import (
     target_add,
     undeploy_skill,
 )
-from skill_lab.services.doctor_service import run_doctor
-from skill_lab.services.init_service import init_workspace
-from skill_lab.services.library_service import import_local, review_risk
+from skill_bunker.services.doctor_service import run_doctor
+from skill_bunker.services.init_service import init_workspace
+from skill_bunker.services.library_service import import_local, review_risk
 
 
 class TestActivateDeployAndDoctor(unittest.TestCase):
@@ -72,15 +72,15 @@ class TestActivateDeployAndDoctor(unittest.TestCase):
         if act["mode"] == "link":
             self.assertTrue(is_link_mount(mount_path))
 
-        # Deactivating all removes trial skill cleanly WITHOUT touching custom/ source files or lab-* meta-skills
+        # Deactivating all removes trial skill cleanly WITHOUT touching custom/ source files or bunker-* meta-skills
         deactivate_skill(self.ws, all_skills=True)
         self.assertFalse(mount_path.exists())
         self.assertTrue((self.ws.skill_variant_dir("risky-tool", "custom") / "SKILL.md").is_file())
-        self.assertTrue((self.ws.agents_skills_dir / "lab-intake-analyzer" / "SKILL.md").is_file())
+        self.assertTrue((self.ws.agents_skills_dir / "bunker-intake-analyzer" / "SKILL.md").is_file())
 
-        # Refusing to deactivate built-in lab-* meta-skill
-        with self.assertRaises(SkillLabError):
-            deactivate_skill(self.ws, "lab-intake-analyzer")
+        # Refusing to deactivate built-in bunker-* meta-skill
+        with self.assertRaises(SkillBunkerError):
+            deactivate_skill(self.ws, "bunker-intake-analyzer")
 
         # Reviewing risk allows upstream activation too
         review_risk(self.ws, "risky-tool", approved=True, note="Audited manually")

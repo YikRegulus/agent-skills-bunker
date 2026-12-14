@@ -8,11 +8,11 @@ import subprocess
 import tempfile
 import unittest
 
-from skill_lab.fs_utils import atomic_write_text
-from skill_lab.models import DuplicateSkillError
-from skill_lab.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
-from skill_lab.services.init_service import init_workspace
-from skill_lab.services.library_service import (
+from skill_bunker.fs_utils import atomic_write_text
+from skill_bunker.models import DuplicateSkillError
+from skill_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
+from skill_bunker.services.init_service import init_workspace
+from skill_bunker.services.library_service import (
     check_updates,
     create_new_skill,
     export_catalog_brief,

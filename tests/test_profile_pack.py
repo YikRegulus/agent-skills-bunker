@@ -7,12 +7,12 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from skill_lab.fs_utils import atomic_write_text
-from skill_lab.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
-from skill_lab.services.index_service import generate_dashboard
-from skill_lab.services.init_service import init_workspace
-from skill_lab.services.library_service import import_local, list_skills, update_meta
-from skill_lab.services.profile_service import (
+from skill_bunker.fs_utils import atomic_write_text
+from skill_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
+from skill_bunker.services.index_service import generate_dashboard
+from skill_bunker.services.init_service import init_workspace
+from skill_bunker.services.library_service import import_local, list_skills, update_meta
+from skill_bunker.services.profile_service import (
     check_profile,
     export_curated,
     pack_export,
@@ -101,7 +101,7 @@ class TestProfileAndPack(unittest.TestCase):
         dash = generate_dashboard(self.ws)
         html_text = Path(dash["dashboard_html"]).read_text(encoding="utf-8")
         self.assertIn("trip-planner", html_text)
-        self.assertIn("skill-lab Dashboard", html_text)
+        self.assertIn("Agent Skills 调度台", html_text)
 
         # Skill Pack export -> import into a fresh vault_2
         pack_file = self.tmp_dir / "life-pack.json"

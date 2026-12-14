@@ -1,19 +1,19 @@
-# Contributing to `skill-lab`
+# Contributing to `agent-skills-bunker` (Agent Skills 调度台)
 
-Thank you for your interest in improving `skill-lab`!
+Thank you for your interest in improving `skill-bunker`!
 
 ## Architecture Overview
 
-`skill-lab` strictly separates **engine code** (`src/skill_lab/`) from **user skill vaults** (created anywhere via `skill-lab init`):
+`skill-bunker` strictly separates **engine code** (`src/skill_bunker/`) from **user skill vaults** (created anywhere via `skill-bunker init`):
 
-- `src/skill_lab/paths.py`: 4-level workspace discovery (`--workspace` > `SKILL_LAB_HOME` > upward `.skill-lab-root` > `~/.skill-lab/config.json`).
-- `src/skill_lab/models.py`: Dataclasses, custom exceptions, and CLI exit codes (`0` OK, `1` Error, `2` Security Gate, `3` Duplicate).
-- `src/skill_lab/frontmatter.py`: Zero-dependency `SKILL.md` YAML frontmatter parser.
-- `src/skill_lab/fs_utils.py`: Deterministic hashing, atomic JSON writes, cross-platform link mounts (Windows NTFS Junction / POSIX Symlink), and `.git/info/exclude` stealth entries.
-- `src/skill_lab/auditor.py`: Layered security auditor + OS/CLI/MCP dependency detector.
-- `src/skill_lab/analyzer.py`: 3-tier token budgeting, bilingual tokenization, and collision radar.
-- `src/skill_lab/services/*`: Stateless core business services (designed to be wrapped 1:1 by the Phase 2 FastAPI backend without business logic duplication).
-- `src/skill_lab/cli.py`: Thin CLI presentation layer with `--json` support.
+- `src/skill_bunker/paths.py`: 4-level workspace discovery (`--workspace` > `SKILL_BUNKER_HOME` > upward `.skill-bunker-root` > `~/.skill-bunker/config.json`).
+- `src/skill_bunker/models.py`: Dataclasses, custom exceptions, and CLI exit codes (`0` OK, `1` Error, `2` Security Gate, `3` Duplicate).
+- `src/skill_bunker/frontmatter.py`: Zero-dependency `SKILL.md` YAML frontmatter parser.
+- `src/skill_bunker/fs_utils.py`: Deterministic hashing, atomic JSON writes, cross-platform link mounts (Windows NTFS Junction / POSIX Symlink), and `.git/info/exclude` stealth entries.
+- `src/skill_bunker/auditor.py`: Layered security auditor + OS/CLI/MCP dependency detector.
+- `src/skill_bunker/analyzer.py`: 3-tier token budgeting, bilingual tokenization, and collision radar.
+- `src/skill_bunker/services/*`: Stateless core business services (designed to be wrapped 1:1 by the Phase 2 FastAPI backend without business logic duplication).
+- `src/skill_bunker/cli.py`: Thin CLI presentation layer with `--json` support.
 
 ## Customizing Security Audit Rules
 
@@ -37,11 +37,11 @@ Users can extend or mute built-in audit rules in their vault's `config/audit_rul
 
 ## Running Tests
 
-`skill-lab` uses only the Python 3.11+ standard library for Phase 1:
+`skill-bunker` uses only the Python 3.11+ standard library for Phase 1:
 
 ```bash
 python -m pip install --no-build-isolation -e .
 python -m unittest discover -s tests -v
 ```
 
-All tests run in isolated temporary directories and override `SKILL_LAB_GLOBAL_CONFIG` so your personal `~/.skill-lab/config.json` is never modified.
+All tests run in isolated temporary directories and override `SKILL_BUNKER_GLOBAL_CONFIG` so your personal `~/.skill-bunker/config.json` is never modified.

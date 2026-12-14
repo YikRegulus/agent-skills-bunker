@@ -29,5 +29,5 @@ htmlcov/
 Thumbs.db
 vault/
 .agents/skills/*
-!.agents/skills/lab-*/
+!.agents/skills/bunker-*/
 

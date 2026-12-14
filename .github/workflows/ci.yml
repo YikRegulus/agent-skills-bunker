@@ -21,10 +21,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Verify zero-install launcher
-        run: python skill_lab.py --version
+        run: python skill_bunker.py --version
       - name: Install package (editable)
         run: python -m pip install --no-build-isolation -e .
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
-      - name: Verify CLI entrypoint
-        run: skill-lab --version
+      - name: Verify CLI entrypoints
+        run: |
+          agent-skills-bunker --version
+          skill-bunker --version

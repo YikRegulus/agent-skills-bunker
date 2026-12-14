@@ -1,4 +1,4 @@
-"""Tests for zero-install skill_lab.py, nested ./vault/ discovery & mount sharing, local .zip import, zero-Git GitHub ZIP fallback, and root meta-skill parity."""
+"""Tests for zero-install skill_bunker.py, nested ./vault/ discovery & mount sharing, local .zip import, zero-Git GitHub ZIP fallback, and root meta-skill parity."""
 
 from __future__ import annotations
 
@@ -14,12 +14,12 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from skill_lab.fs_utils import atomic_write_text
-from skill_lab.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths, resolve_workspace
-from skill_lab.services.activate_service import activate_skill, deactivate_skill
-from skill_lab.services.deploy_service import deploy_skill, list_installed, target_add
-from skill_lab.services.init_service import init_workspace
-from skill_lab.services.library_service import (
+from skill_bunker.fs_utils import atomic_write_text
+from skill_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths, resolve_workspace
+from skill_bunker.services.activate_service import activate_skill, deactivate_skill
+from skill_bunker.services.deploy_service import deploy_skill, list_installed, target_add
+from skill_bunker.services.init_service import init_workspace
+from skill_bunker.services.library_service import (
     backup_vault,
     import_git,
     import_local,
@@ -28,7 +28,7 @@ from skill_lab.services.library_service import (
     scan_git,
     update_meta,
 )
-from skill_lab.templates import META_SKILLS
+from skill_bunker.templates import META_SKILLS
 
 
 def _build_zip_bytes(entries: dict[str, str]) -> bytes:
@@ -63,11 +63,11 @@ class TestZeroGitBootstrap(unittest.TestCase):
         self.tmp_dir = Path(self._tmp.name)
         self._saved_env = {
             k: os.environ.get(k)
-            for k in (GLOBAL_CONFIG_ENV, HOME_ENV, "SKILL_LAB_GITHUB_ARCHIVE_BASE")
+            for k in (GLOBAL_CONFIG_ENV, HOME_ENV, "SKILL_BUNKER_GITHUB_ARCHIVE_BASE")
         }
         os.environ[GLOBAL_CONFIG_ENV] = str(self.tmp_dir / "global_cfg.json")
         os.environ.pop(HOME_ENV, None)
-        os.environ.pop("SKILL_LAB_GITHUB_ARCHIVE_BASE", None)
+        os.environ.pop("SKILL_BUNKER_GITHUB_ARCHIVE_BASE", None)
 
     def tearDown(self) -> None:
         for k, v in self._saved_env.items():
@@ -79,7 +79,7 @@ class TestZeroGitBootstrap(unittest.TestCase):
 
     def test_root_launcher_and_meta_skills_parity(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent
-        launcher_py = repo_root / "skill_lab.py"
+        launcher_py = repo_root / "skill_bunker.py"
         self.assertTrue(launcher_py.is_file())
         self.assertFalse((repo_root / "run.py").exists())
         self.assertTrue((repo_root / "AGENTS.md").is_file())
@@ -93,20 +93,20 @@ class TestZeroGitBootstrap(unittest.TestCase):
             errors="replace",
             check=True,
         )
-        self.assertIn("skill-lab ", proc.stdout)
+        self.assertIn("skill-bunker ", proc.stdout)
 
-        # All 6 root .agents/skills/lab-*/SKILL.md match templates.META_SKILLS
+        # All 6 root .agents/skills/bunker-*/SKILL.md match templates.META_SKILLS
         for name, expected in META_SKILLS.items():
             p = repo_root / ".agents" / "skills" / name / "SKILL.md"
             self.assertTrue(p.is_file(), f"Missing root meta-skill: {p}")
             self.assertEqual(p.read_text(encoding="utf-8").replace("\r\n", "\n"), expected.replace("\r\n", "\n"))
 
     def test_nested_vault_auto_discovery_and_zero_switch_activation(self) -> None:
-        # Simulate an unzipped release folder with skill_lab.py + .agents/skills/lab-*
-        unzip_dir = self.tmp_dir / "skill-lab-unzipped"
-        (unzip_dir / ".agents" / "skills" / "lab-bootstrap").mkdir(parents=True)
-        atomic_write_text(unzip_dir / "skill_lab.py", "# mock launcher\n")
-        atomic_write_text(unzip_dir / ".agents" / "skills" / "lab-bootstrap" / "SKILL.md", "---\nname: lab-bootstrap\ndescription: x\n---\n")
+        # Simulate an unzipped release folder with skill_bunker.py + .agents/skills/bunker-*
+        unzip_dir = self.tmp_dir / "skill-bunker-unzipped"
+        (unzip_dir / ".agents" / "skills" / "bunker-bootstrap").mkdir(parents=True)
+        atomic_write_text(unzip_dir / "skill_bunker.py", "# mock launcher\n")
+        atomic_write_text(unzip_dir / ".agents" / "skills" / "bunker-bootstrap" / "SKILL.md", "---\nname: bunker-bootstrap\ndescription: x\n---\n")
 
         vault_dir = unzip_dir / "vault"
         init_workspace(vault_dir)
@@ -128,7 +128,7 @@ class TestZeroGitBootstrap(unittest.TestCase):
 
         deactivate_skill(ws, all_skills=True)
         self.assertFalse(Path(act["mount_path"]).exists())
-        self.assertTrue((unzip_dir / ".agents" / "skills" / "lab-bootstrap" / "SKILL.md").is_file())
+        self.assertTrue((unzip_dir / ".agents" / "skills" / "bunker-bootstrap" / "SKILL.md").is_file())
 
     def test_import_local_zip_single_and_multi(self) -> None:
         vault = self.tmp_dir / "vault"
@@ -177,8 +177,8 @@ class TestZeroGitBootstrap(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            os.environ["SKILL_LAB_GITHUB_ARCHIVE_BASE"] = f"http://127.0.0.1:{server.server_port}"
-            with patch("skill_lab.services.library_service.shutil.which", return_value=None):
+            os.environ["SKILL_BUNKER_GITHUB_ARCHIVE_BASE"] = f"http://127.0.0.1:{server.server_port}"
+            with patch("skill_bunker.services.library_service.shutil.which", return_value=None):
                 scanned = scan_git(ws, "https://github.com/demo-org/awesome-skills")
                 self.assertEqual(scanned["count"], 2)
 

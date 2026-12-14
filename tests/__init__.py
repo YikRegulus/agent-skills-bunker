@@ -1,1 +1,1 @@
-"""Unit test suite for skill-lab."""
+"""Unit test suite for skill-bunker."""

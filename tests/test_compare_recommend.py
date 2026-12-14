@@ -7,12 +7,12 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from skill_lab.fs_utils import atomic_write_text, read_json
-from skill_lab.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
-from skill_lab.services.compare_service import compare_skills, list_comparisons, supersede_skill
-from skill_lab.services.init_service import init_workspace
-from skill_lab.services.library_service import get_skill_detail, import_local, update_meta
-from skill_lab.services.recommend_service import recommend_for_scenario
+from skill_bunker.fs_utils import atomic_write_text, read_json
+from skill_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
+from skill_bunker.services.compare_service import compare_skills, list_comparisons, supersede_skill
+from skill_bunker.services.init_service import init_workspace
+from skill_bunker.services.library_service import get_skill_detail, import_local, update_meta
+from skill_bunker.services.recommend_service import recommend_for_scenario
 
 
 class TestCompareAndRecommend(unittest.TestCase):

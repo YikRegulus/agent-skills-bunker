@@ -3,14 +3,14 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "skill-lab"
+name = "agent-skills-bunker"
 version = "0.1.0"
-description = "Open-source AI Agent Skill research lab, security auditor, evaluator, 3-way customizer, and private artifact registry."
+description = "Agent Skills 调度台 (agent-skills-bunker) — Zero-dependency AI Agent Skill vault, security auditor, evaluator, 3-way customizer, and bilingual scenario recommender."
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.11"
-authors = [{name = "skill-lab contributors"}]
-keywords = ["ai-agents", "skills", "claude-code", "cursor", "codex", "antigravity", "evaluation", "cli"]
+authors = [{name = "skill-bunker contributors"}]
+keywords = ["ai-agents", "agent-skills", "claude-code", "cursor", "codex", "antigravity", "skill-bunker", "evaluation", "cli"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
@@ -34,8 +34,14 @@ dev = [
     "pytest>=8.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/YikRegulus/agent-skills-bunker"
+Repository = "https://github.com/YikRegulus/agent-skills-bunker"
+Issues = "https://github.com/YikRegulus/agent-skills-bunker/issues"
+
 [project.scripts]
-skill-lab = "skill_lab.cli:main"
+agent-skills-bunker = "skill_bunker.cli:main"
+skill-bunker = "skill_bunker.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

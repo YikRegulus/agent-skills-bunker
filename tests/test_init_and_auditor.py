@@ -7,11 +7,11 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from skill_lab.auditor import detect_environment, scan_security
-from skill_lab.frontmatter import parse_skill_markdown_text
-from skill_lab.fs_utils import atomic_write_json, atomic_write_text
-from skill_lab.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths, resolve_workspace
-from skill_lab.services.init_service import create_demo_workspace, init_workspace, show_workspace_status, use_workspace
+from skill_bunker.auditor import detect_environment, scan_security
+from skill_bunker.frontmatter import parse_skill_markdown_text
+from skill_bunker.fs_utils import atomic_write_json, atomic_write_text
+from skill_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths, resolve_workspace
+from skill_bunker.services.init_service import create_demo_workspace, init_workspace, show_workspace_status, use_workspace
 
 
 class TestInitAndAuditor(unittest.TestCase):
@@ -39,12 +39,12 @@ class TestInitAndAuditor(unittest.TestCase):
         vault_b = self.tmp_dir / "vault_b"
 
         res_a = init_workspace(vault_a, set_default=True)
-        self.assertTrue((vault_a / ".skill-lab-root").is_file())
+        self.assertTrue((vault_a / ".skill-bunker-root").is_file())
         self.assertTrue((vault_a / "CATALOG.md").is_file())
         self.assertTrue((vault_a / "index" / "dashboard.html").is_file())
         self.assertEqual(len(res_a["meta_skills_installed"]), 6)
-        self.assertTrue((vault_a / ".agents" / "skills" / "lab-bootstrap" / "SKILL.md").is_file())
-        self.assertTrue((vault_a / ".agents" / "skills" / "lab-skill-recommender" / "SKILL.md").is_file())
+        self.assertTrue((vault_a / ".agents" / "skills" / "bunker-bootstrap" / "SKILL.md").is_file())
+        self.assertTrue((vault_a / ".agents" / "skills" / "bunker-skill-recommender" / "SKILL.md").is_file())
 
         # Fallback to global default_workspace from unrelated cwd
         unrelated = self.tmp_dir / "unrelated"
@@ -166,7 +166,7 @@ tags: [react, nextjs]
     def test_cli_global_flags_before_and_after_subcommand(self) -> None:
         import contextlib
         import io
-        from skill_lab.cli import main as cli_main
+        from skill_bunker.cli import main as cli_main
 
         demo_dir = self.tmp_dir / "cli_demo"
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):

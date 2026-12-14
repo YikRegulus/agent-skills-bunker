@@ -8,11 +8,11 @@ import subprocess
 import tempfile
 import unittest
 
-from skill_lab.fs_utils import atomic_write_text
-from skill_lab.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
-from skill_lab.services.customize_service import customize_skill, diff_skill, mark_merged, reset_custom
-from skill_lab.services.init_service import init_workspace
-from skill_lab.services.library_service import get_skill_detail, import_git, update_upstream
+from skill_bunker.fs_utils import atomic_write_text
+from skill_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
+from skill_bunker.services.customize_service import customize_skill, diff_skill, mark_merged, reset_custom
+from skill_bunker.services.init_service import init_workspace
+from skill_bunker.services.library_service import get_skill_detail, import_git, update_upstream
 
 
 def _git(cwd: Path, *args: str) -> None:

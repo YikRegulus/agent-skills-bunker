@@ -10,11 +10,11 @@ import tempfile
 import threading
 import unittest
 
-from skill_lab.fs_utils import atomic_write_text, read_json
-from skill_lab.llm_client import LLM_API_KEY_ENV, LLM_BASE_URL_ENV, LLM_MODEL_ENV
-from skill_lab.models import SkillLabError
-from skill_lab.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
-from skill_lab.services.ai_service import (
+from skill_bunker.fs_utils import atomic_write_text, read_json
+from skill_bunker.llm_client import LLM_API_KEY_ENV, LLM_BASE_URL_ENV, LLM_MODEL_ENV
+from skill_bunker.models import SkillBunkerError
+from skill_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
+from skill_bunker.services.ai_service import (
     ai_analyze_skill,
     ai_compare_skills,
     ai_recommend,
@@ -23,8 +23,8 @@ from skill_lab.services.ai_service import (
     llm_show_config,
     llm_test_connection,
 )
-from skill_lab.services.init_service import init_workspace
-from skill_lab.services.library_service import get_skill_detail, import_local
+from skill_bunker.services.init_service import init_workspace
+from skill_bunker.services.library_service import get_skill_detail, import_local
 
 
 class _MockLLMHandler(BaseHTTPRequestHandler):
@@ -94,7 +94,7 @@ class TestStandaloneLLMAIService(unittest.TestCase):
 
     def test_llm_config_masking_gitignore_and_all_ai_commands(self) -> None:
         # Unconfigured raises helpful error mentioning both Mode 1 and Mode 2
-        with self.assertRaises(SkillLabError) as ctx:
+        with self.assertRaises(SkillBunkerError) as ctx:
             llm_test_connection(self.ws)
         self.assertIn("Option 1", ctx.exception.message)
 
