@@ -9,15 +9,19 @@ description: >-
 
 # Lab Intake Analyzer（入库、快筛与静态拆解）
 
-> **前置自检**：如果 `vault/.skill-lab-root` 尚未创建且无默认工作区，先按 `lab-bootstrap` 自动执行 `python run.py init ./vault --set-default` 后立刻继续（全局未装 `skill-lab` 时统一用 `python run.py` 代替 `skill-lab`）。
+> **前置自检**：如果 `vault/.skill-lab-root` 尚未创建且无默认工作区，先按 `lab-bootstrap` 自动执行 `python skill_lab.py init ./vault --set-default` 后立刻继续（全局未装 `skill-lab` 时统一用 `python skill_lab.py` 代替 `skill-lab`）。
 
 ## 工作模式选择
 
 1. **批量快筛模式（Fast Triage）**：当 `inbox` 有多个新入库 Skill 或用户丢来一个合集仓库时：
    - 若为合集仓库，先跑 `skill-lab import-git <url> --scan --json`（无 Git 时自动走纯 Python GitHub ZIP 下载）预览候选列表、Token 与安全风险，让用户挑或导入待测项；
-   - 对每个 `inbox` Skill 快速浏览 `SKILL.md` 与安全体检，用 10 秒给出：一句话中文 `summary`、初步分类（遵循 `config/categories.json` 分层 ID 如 `life/*` / `work/*` / `engineering/*` / `agent/*`），水货直接建议 `rejected` 并写 `rejection_reason`，有潜力的再进入深挖。
+   - 对每个 `inbox` Skill 快速浏览 `SKILL.md` 与安全体检，用 10 秒给出：大白话 `summary`、初步分类（遵循 `config/categories.json` 分层 ID 如 `life/*` / `work/*` / `engineering/*` / `agent/*`），水货直接建议 `rejected` 并写 `rejection_reason`，有潜力的再进入深挖。
 2. **精品深度拆解模式**：
-   - 如尚未入库，优先用 `import-url` / `import-git` / `import-npx` / `import-local`（原生支持 `.zip` 压缩包）/ `ingest --from` 收编进冷库；
+   - 如尚未入库，支持多种通道收编进冷库：
+     - 链接/仓库：`import-url` / `import-git` / `import-npx`
+     - 本地目录或 `.zip`：`import-local`
+     - 历史散落目录：`ingest --from`
+     - **直接粘贴文章/Prompt 文本**：用户把在微信/小红书/知乎/博客看到的一段 Skill 或好 Prompt 直接贴在对话框里时，用 `import-text --name <slug> --description "..." --file <temp>`（或 `--text`）自动补齐 Frontmatter 入库体检！
    - 运行 `audit <id> --json` 与 `show <id> --json`，重点向用户用人话解读安全风险与平台/CLI/MCP 依赖；
    - 通读 `upstream/SKILL.md` 及所有 `scripts/`、`references/`，补全 `library/<id>/reports/analysis.md`；
    - 同步生成结构化 `library/<id>/reports/eval_cases.json`（至少 3 条 `should_trigger` 正例、3 条 `should_not_trigger` 反例、1~2 条 `task_prompts`）；

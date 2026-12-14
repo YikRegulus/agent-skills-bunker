@@ -41,7 +41,7 @@ Existing skill tools (`npx skills`, `runkids/skillshare`, `jiweiyeah/Skills-Mana
 1. Click **Code → Download ZIP** on GitHub and unzip into any folder (e.g. `D:\MySkillLab`).
 2. Open that folder directly in **Antigravity, Claude Code, Cursor, or Codex**.
 3. **Just start talking** — you don't even have to ask it to initialize first! Say *"Help me organize the skills on my computer"* or paste any GitHub skill URL.
-   - The built-in `AGENTS.md`, `CLAUDE.md`, `run.py`, and 6 `lab-*` meta-skills auto-detect Python (offering 1-click install if missing), silently initialize `./vault/` in <1s, download GitHub repos via pure Python ZIP fallback (0 Git required), and keep you in the same folder with zero window switching.
+   - The built-in `AGENTS.md`, `CLAUDE.md`, `skill_lab.py`, and 6 `lab-*` meta-skills auto-detect Python (offering 1-click install if missing), silently initialize `./vault/` in <1s, download GitHub repos via pure Python ZIP fallback (0 Git required), and keep you in the same folder with zero window switching.
    - To upgrade later, simply copy your `./vault/` folder into a freshly unzipped release.
 
 ### Option B — Developer CLI (`git clone` + `pip install`)
@@ -80,13 +80,13 @@ Open your initialized vault in **Antigravity, Claude Code, Cursor, or Codex** an
 All commands support `--workspace <dir>` and `--json`. Exit codes: `0` OK, `1` Error, `2` Security Gate Blocked, `3` Duplicate Content.
 
 - **Workspace & Demo**: `init`, `workspace show|use`, `demo`
-- **Collect & Maintain**: `wish add|list|remove|import-all`, `import-local`, `import-git [--scan|--skill|--all]`, `import-url`, `import-npx`, `ingest [--from]`, `new`, `check-updates`, `update`, `prune-rejected`, `doctor [--fix]`
-- **Audit & Dashboard**: `audit`, `risk-review`, `collisions`, `budget`, `reindex`, `dashboard` (generates offline `index/dashboard.html`)
+- **Collect & Maintain**: `wish add|list|remove|import-all`, `import-local` (dirs & `.zip`), `import-text` (pasted prompt/markdown), `import-git [--scan|--skill|--all]`, `import-url`, `import-npx`, `ingest [--from]`, `new`, `check-updates`, `update`, `prune-rejected`, `backup`, `doctor [--fix]`
+- **Audit & Dashboard**: `audit`, `risk-review`, `collisions`, `budget`, `reindex` (auto-refreshes `index/dashboard.html`), `dashboard`
 - **Compare & Recommend**: `compare [--save]`, `comparisons`, `supersede`, `catalog-brief`, `recommend`
 - **Trial Isolation**: `activate`, `deactivate`, `active`
 - **3-Way Customization**: `customize`, `diff [--mode 3way]`, `mark-merged`, `reset-custom`
 - **Profiles & Sharing**: `profile list|check`, `export-curated` (with `ATTRIBUTIONS.md`), `pack export|import`
-- **Deploy & Backport**: `target init|add|list`, `deploy [--local-only] [--trial]`, `deploy-profile`, `undeploy`, `deploy-status`, `sync`, `pull-back`
+- **Deploy & Backport**: `target init|add|list` (incl. `global-all`), `deploy [--local-only] [--trial]`, `deploy-profile`, `undeploy`, `installed`, `deploy-status`, `sync`, `pull-back`
 - **Standalone LLM (Optional Mode 2)**: `llm config|show|test`, `ai analyze`, `ai triage`, `ai compare`, `ai recommend`
 
 ---

@@ -29,6 +29,7 @@ from .services.deploy_service import (
     check_deployments,
     deploy_profile,
     deploy_skill,
+    list_installed,
     pull_back,
     sync_deployments,
     target_add,
@@ -46,6 +47,7 @@ from .services.init_service import (
 )
 from .services.library_service import (
     audit_skill,
+    backup_vault,
     check_updates,
     create_new_skill,
     export_catalog_brief,
@@ -53,6 +55,7 @@ from .services.library_service import (
     import_git,
     import_local,
     import_npx,
+    import_text,
     import_url,
     ingest_skills,
     list_skills,
@@ -193,6 +196,22 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ing.add_argument("--clean-source", action="store_true", help="Delete ingested folders from source dir")
     p_ing.add_argument("--force", action="store_true")
 
+    # import-text
+    p_it = sub.add_parser("import-text", parents=[common], help="Import a skill directly from pasted text/prompt or a text file")
+    p_it.add_argument("--text", default=None, help="Inline text or SKILL.md content (or pass --file / pipe stdin)")
+    p_it.add_argument("--file", dest="file_path", default=None, help="Read pasted text from a file")
+    p_it.add_argument("--id", dest="skill_id", default=None)
+    p_it.add_argument("--name", default=None)
+    p_it.add_argument("--description", default=None)
+    p_it.add_argument("--category", default=None)
+    p_it.add_argument("--source-url", default="")
+    p_it.add_argument("--note", default="")
+    p_it.add_argument("--force", action="store_true")
+
+    # backup
+    p_bk = sub.add_parser("backup", parents=[common], help="Create a secret-free ZIP backup of your vault for safe migration")
+    p_bk.add_argument("-o", "--output", default=None, help="Output .zip path (defaults to dist/vault-backup-TIMESTAMP.zip)")
+
     # new
     p_new = sub.add_parser("new", parents=[common], help="Create a brand-new original skill in custom/")
     p_new.add_argument("skill_id", help="New skill identifier")
@@ -251,6 +270,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_me.add_argument("--stage", default=None, help="Comma-separated workflow stages")
     p_me.add_argument("--skill-type", default=None)
     p_me.add_argument("--caveats", default=None, help="Comma-separated caveats")
+    p_me.add_argument("--pin", action="store_true", help="Star/pin this skill to the top of dashboard")
+    p_me.add_argument("--unpin", action="store_true", help="Remove star/pin from this skill")
+    p_me.add_argument("--pairs-with", default=None, help="Comma-separated recommended partner skill IDs")
+    p_me.add_argument("--conflicts-with", default=None, help="Comma-separated mutually exclusive skill IDs")
     p_me.add_argument("--notes", default=None)
     p_me.add_argument("--variant", dest="active_variant", choices=("upstream", "custom"), default=None)
 
@@ -375,6 +398,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ud.add_argument("--from", dest="target_alias", required=True)
 
     sub.add_parser("deploy-status", parents=[common], help="Check synced/outdated/drifted/missing deployments")
+
+    p_ins = sub.add_parser("installed", parents=[common], help="Reverse-lookup skills currently installed on each target with token totals")
+    p_ins.add_argument("--to", dest="target_alias", default=None, help="Filter by specific target alias (e.g. global-all)")
 
     p_sy = sub.add_parser("sync", parents=[common], help="Sync outdated deployments from vault")
     p_sy.add_argument("--to", dest="target_alias", default=None)
@@ -556,6 +582,31 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
         res = ingest_skills(ws, from_path=from_path, target_alias=target_alias, clean_source=args.clean_source, force=args.force)
         return (res, f"Ingested {res['imported_count']} skill(s); skipped {len(res['skipped'])}.")
 
+    if cmd == "import-text":
+        raw_text = args.text
+        if raw_text is None and args.file_path:
+            raw_text = Path(args.file_path).expanduser().read_text(encoding="utf-8", errors="replace")
+        elif raw_text is None and not sys.stdin.isatty():
+            raw_text = sys.stdin.read()
+        if not raw_text:
+            raise SkillLabError("Provide --text, --file, or pipe content via stdin.")
+        res = import_text(
+            ws,
+            raw_text,
+            skill_id=args.skill_id,
+            name=args.name,
+            description=args.description,
+            category=args.category,
+            source_url=args.source_url,
+            note=args.note,
+            force=args.force,
+        )
+        return (res, f"Imported pasted text as `{res['id']}` (risk={res['risk_level']}, ~{res['metadata_tokens']} meta tok)")
+
+    if cmd == "backup":
+        res = backup_vault(ws, output_path=args.output)
+        return (res, f"Created secret-free backup ({res['file_count']} files, {res['size_bytes']} bytes) -> {res['backup_path']}")
+
     if cmd == "new":
         res = create_new_skill(ws, args.skill_id, description=args.description, category=args.category, license_name=args.license_name)
         return (res, f"Created original skill `{res['id']}` at {res['skill_dir']}")
@@ -648,6 +699,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
         if args.skill_type is not None:
             app_dict["skill_type"] = args.skill_type
 
+        pinned_val: bool | None = True if args.pin else (False if args.unpin else None)
         res = update_meta(
             ws,
             args.skill_id,
@@ -656,6 +708,9 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
             tags=_split_csv(args.tags),
             status=args.status,
             eval_level=args.eval_level,
+            pinned=pinned_val,
+            pairs_with=_split_csv(args.pairs_with),
+            conflicts_with=_split_csv(args.conflicts_with),
             rating=rating_dict or None,
             applicability=app_dict or None,
             caveats=_split_csv(args.caveats),
@@ -895,6 +950,21 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
             flag_s = f" [{','.join(flags)}]" if flags else ""
             lines.append(f"  - [{d['state'].upper():8s}] {d['skill_id']} ({d['variant']}) -> {d['target_alias']} ({d['mode']}){flag_s}")
         return (res, "\n".join(lines))
+
+    if cmd == "installed":
+        res = list_installed(ws, target_alias=args.target_alias)
+        lines = []
+        for grp in res["targets"]:
+            lines.append(f"Target `{grp['target_alias']}` ({grp['skill_count']} skill(s), ~{grp['total_metadata_tokens']} always-on tok):")
+            for s in grp["skills"]:
+                flags = []
+                if s["local_only"]:
+                    flags.append("local-only")
+                if s["trial"]:
+                    flags.append("trial")
+                flag_s = f" [{','.join(flags)}]" if flags else ""
+                lines.append(f"  - [{s['state'].upper():8s}] {s['skill_id']} (~{s['metadata_tokens']} tok){flag_s} — {s['summary']}")
+        return (res, "\n".join(lines) or "No skills currently installed on external targets.")
 
     if cmd == "sync":
         res = sync_deployments(ws, target_alias=args.target_alias, skill_id=args.skill_id, force=args.force, allow_high_risk=args.allow_high_risk)

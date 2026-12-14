@@ -12,7 +12,7 @@ description: >-
 
 # Lab Skill Recommender（单次任务提示词 & 项目/领域长期配装推荐）
 
-> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python run.py init ./vault --set-default` 后继续（未全局安装时用 `python run.py` 代替 `skill-lab`）。
+> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python skill_lab.py init ./vault --set-default` 后继续（未全局安装时用 `python skill_lab.py` 代替 `skill-lab`）。
 
 ## 🚨 铁律：绝不误执行用户粘贴的任务正文！
 当用户粘贴了一大段完整任务提示词，或介绍一个项目蓝图并在开头/末尾说“帮我推荐适合的 skill / 该装哪些 skill”时：
@@ -27,12 +27,13 @@ description: >-
   - 将项目拆解为 **「常驻核心层（高频必装，控制常驻 Token、严防冲突）」** 与 **「按需阶段层（仅特定环节启用）」** 两层能力槽。
 
 ## 步骤 2：全库语义精排（Private Vault First）
-- 运行 `skill-lab catalog-brief --json`（或 `python run.py catalog-brief --json`）一次性通览私有库能力画像（大规模 >150 可配合 `recommend "<子需求>" --stage --stack --json`）；
-- **严格遵守 4 条精排原则**：
-  1. 尊重 `applicability.avoid_when` 反向排除边界；
-  2. 明确标出每个推荐项的证据等级（`[L3 实战验证]` > `[L2 沙箱实测]` > `[L1 仅静态分析，建议先试]` > `[L0 待看]`）；
-  3. 强制附带该 Skill 的 `caveats` 注意事项，并说明优先用 `custom` 还是 `upstream`；
-  4. **诚实精简**：若某个子槽通用大模型原生已经足够强、装 Skill 反而浪费 Token，明确标出 **`[无需额外 Skill，大模型原生直出即可]`**。
+- 运行 `skill-lab catalog-brief --json`（或 `python skill_lab.py catalog-brief --json`）一次性通览私有库能力画像（大规模 >150 可配合 `recommend "<子需求>" --stage --stack --json`）；
+- **严格遵守 5 条精排原则**：
+  1. 尊重 `applicability.avoid_when` 反向排除边界与已标记的 `conflicts_with` 互斥关系；
+  2. 优先 `pinned` 主力与高证据等级（`[L3 实战验证]` > `[L2 沙箱实测]` > `[L1 仅静态分析，建议先试]` > `[L0 待看]`）；
+  3. 强制附带该 Skill 的 `caveats` 注意事项与推荐搭档 `pairs_with`，并说明优先用 `custom` 还是 `upstream`；
+  4. **诚实精简**：若某个子槽通用大模型原生已经足够强、装 Skill 反而浪费 Token，明确标出 **`[无需额外 Skill，大模型原生直出即可]`**；
+  5. 给出落地建议时，清晰区分 **「装到全局（如 `global-all`）」** 与 **「装到某个具体项目（可选 `--local-only` 无痕）」**。
 
 ## 步骤 3：库内候补、历史避坑与外网缺口补全
 - **库内候补**：列出库里已收但尚未实测的高相关候选；

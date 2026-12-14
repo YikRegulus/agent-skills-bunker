@@ -49,16 +49,29 @@ def target_init(ws: WorkspacePaths) -> dict[str, Any]:
     targets = _load_targets(ws)
     detected = detect_local_agent_targets()
     added: list[str] = []
+    all_global_paths: list[str] = []
     for item in detected:
         alias = item["alias"]
-        if alias not in targets and (item["exists"] or item["parent_exists"] or alias == "global-agents"):
-            targets[alias] = {
-                "scope": "global",
-                "mode": "copy",
-                "paths": [item["raw_path"]],
-                "description": item["description"],
-            }
-            added.append(alias)
+        if item["exists"] or item["parent_exists"] or alias == "global-agents":
+            if item["raw_path"] not in all_global_paths:
+                all_global_paths.append(item["raw_path"])
+            if alias not in targets:
+                targets[alias] = {
+                    "scope": "global",
+                    "mode": "copy",
+                    "paths": [item["raw_path"]],
+                    "description": item["description"],
+                }
+                added.append(alias)
+    if all_global_paths:
+        if "global-all" not in targets:
+            added.append("global-all")
+        targets["global-all"] = {
+            "scope": "global",
+            "mode": "copy",
+            "paths": all_global_paths,
+            "description": "All detected local AI Agent global directories at once",
+        }
     _save_targets(ws, targets)
     return {"added": added, "total_targets": len(targets), "targets": targets}
 
@@ -172,6 +185,7 @@ def deploy_skill(
         deployed_entries.append(record)
 
     _save_deployments(ws, deployments)
+    rebuild_index(ws)
     return {
         "skill_id": skill_id,
         "target_alias": target_alias,
@@ -242,6 +256,7 @@ def undeploy_skill(ws: WorkspacePaths, skill_id: str, target_alias: str) -> dict
             exclude_cleaned += 1
 
     _save_deployments(ws, remaining)
+    rebuild_index(ws)
     return {
         "skill_id": skill_id,
         "target_alias": target_alias,
@@ -283,6 +298,55 @@ def check_deployments(ws: WorkspacePaths) -> dict[str, Any]:
         items.append({**rec, "state": status})
 
     return {"total": len(items), "summary": counts, "deployments": items}
+
+
+def list_installed(ws: WorkspacePaths, *, target_alias: str | None = None) -> dict[str, Any]:
+    """Reverse-lookup what skills are currently installed on each target (or a specific target) with token budget."""
+    report = check_deployments(ws)
+    by_target: dict[str, list[dict[str, Any]]] = {}
+    for item in report["deployments"]:
+        alias = item["target_alias"]
+        if target_alias and alias != target_alias:
+            continue
+        if item["state"] == "missing":
+            continue
+        by_target.setdefault(alias, []).append(item)
+
+    groups: list[dict[str, Any]] = []
+    for alias, entries in sorted(by_target.items()):
+        seen_skills: dict[str, dict[str, Any]] = {}
+        total_meta_tokens = 0
+        for e in entries:
+            sid = e["skill_id"]
+            if sid in seen_skills:
+                seen_skills[sid]["paths"].append(e["target_path"])
+                continue
+            meta = read_json(ws.skill_meta(sid), {}) or {}
+            v = e.get("variant", "upstream")
+            m = (meta.get("metrics") or {}).get(v) or (meta.get("metrics") or {}).get("upstream") or {}
+            mtok = int(m.get("metadata_tokens", 0) or 0)
+            total_meta_tokens += mtok
+            seen_skills[sid] = {
+                "skill_id": sid,
+                "variant": v,
+                "state": e["state"],
+                "mode": e.get("mode", "copy"),
+                "local_only": bool(e.get("local_only", False)),
+                "trial": bool(e.get("trial", False)),
+                "metadata_tokens": mtok,
+                "summary": meta.get("summary", ""),
+                "paths": [e["target_path"]],
+            }
+        groups.append(
+            {
+                "target_alias": alias,
+                "skill_count": len(seen_skills),
+                "total_metadata_tokens": total_meta_tokens,
+                "skills": list(seen_skills.values()),
+            }
+        )
+
+    return {"target_count": len(groups), "targets": groups}
 
 
 def sync_deployments(

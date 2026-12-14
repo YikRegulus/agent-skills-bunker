@@ -147,12 +147,12 @@ class WorkspacePaths:
 
     @property
     def agents_skills_dir(self) -> Path:
-        # When vault/ lives inside an unzipped/engine folder that already has run.py + .agents/skills,
+        # When vault/ lives inside an unzipped/engine folder that already has skill_lab.py + .agents/skills,
         # mount trial skills in the parent .agents/skills so the opened Agent sees them without switching folders.
         parent = self.root.parent
         if (
             self.root.name == "vault"
-            and (parent / "run.py").is_file()
+            and ((parent / "skill_lab.py").is_file() or (parent / "run.py").is_file())
             and (parent / ".agents" / "skills").is_dir()
         ):
             return parent / ".agents" / "skills"

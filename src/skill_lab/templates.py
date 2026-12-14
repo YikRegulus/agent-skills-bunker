@@ -1,4 +1,4 @@
-"""Workspace scaffolding templates, 5 built-in lab-* meta-skills, report templates, and offline HTML dashboard."""
+"""Workspace scaffolding templates, 6 built-in lab-* meta-skills, report templates, and offline HTML dashboard."""
 
 from __future__ import annotations
 
@@ -206,15 +206,17 @@ WORKSPACE_AGENTS_MD = """# Skill Lab — Agent 协作总纲
 3. **安全门禁优先**：任何 Skill 均可安全收入冷库做静态分析；但 `high` 风险且未核验的 Skill 在 `activate`/`deploy` 前必须向用户解释命中项与人话风险，经用户确认或魔改清除风险后再放行。
 4. **上游只读 + 三方魔改**：严禁直接修改 `library/<id>/upstream/` 或 `base/`。任何局部调整必须先执行 `skill-lab customize <id>` 后在 `custom/` 中进行。
 5. **80/20 渐进评测**：批量面对 `inbox` 时优先做极速快筛（Fast Triage），只对有潜力的精品做完整 `analysis.md`、`eval_cases.json` 与实测，不强迫填满无意义字段。
-6. **变更同步索引**：修改 `meta.json` 或 `comparisons/` 后务必运行 `skill-lab reindex`（需要刷新离线看板时加跑 `skill-lab dashboard`）。
+6. **变更同步索引**：修改 `meta.json` 或 `comparisons/` 后务必运行 `skill-lab reindex`（会自动同步刷新 `index/dashboard.html`）。
+7. **绝不误执行待推荐任务**：当用户粘贴完整长任务提示词或描述项目领域并问“推荐适合的 skill”时，严禁执行该任务本身，必须走 `lab-skill-recommender`。
 
-## 5 个内置管理元 Skill 分工
+## 6 个内置管理元 Skill 分工
 
-- `lab-intake-analyzer`：收录（URL/Git/npx/本地/wishlist/逆向收编）、批量快筛（Fast Triage）、深度静态拆解、安全/依赖解读、生成 `analysis.md` + `eval_cases.json` + 中文能力画像。
+- `lab-bootstrap`：首次引导初始化、环境自愈（缺 Python 自动代装）、收编电脑已有 Skill 与离线看板入门。
+- `lab-intake-analyzer`：收录（URL/Git/npx/本地或 `.zip`/直接粘贴正文 `import-text`/wishlist/逆向收编）、批量快筛（Fast Triage）、深度静态拆解、安全/依赖解读、生成 `analysis.md` + `eval_cases.json` + 中文大白话能力画像。
 - `lab-trial-evaluator`：沙箱或真实项目无痕灰度实测（Baseline vs Skill 增量对比 + 4 维评分）+ 同类多 Skill 横向对比与择优（`compare` / `supersede`）。
 - `lab-skill-customizer`：派生 `base/`+`custom/` 局部微调、跨平台适配、同类精华融合、三方 Diff 辅助合并（`mark-merged`）与业务项目 `pull-back` 回流。
-- `lab-distributor`：Profile 组包、冲突雷达与 Token 预算体检、共享/无痕部署（`--local-only`）、`undeploy`、`sync`、`export-curated` 与 `pack export/import`。
-- `lab-skill-recommender`：面对用户的真实生活/职场/研发需求，拆槽后调 `skill-lab catalog-brief` 做全库语义精排、避坑提醒、外网缺口补全与整队联合体检。
+- `lab-distributor`：Profile 组包、冲突雷达与 Token 预算体检、区分全局（含 `global-all`）与具体项目部署（`--local-only`）、`installed` 反查、`undeploy`、`sync`、无密钥 `backup`、`export-curated` 与 `pack export/import`。
+- `lab-skill-recommender`：面对用户的真实生活/职场/研发需求（或粘贴的任务提示词/新项目领域），拆槽后调 `skill-lab catalog-brief` 做全库语义精排、避坑提醒、外网缺口补全与整队联合体检。
 """
 
 META_SKILLS: dict[str, str] = {
@@ -228,7 +230,7 @@ description: >-
 
 # Lab Bootstrap（零门槛开箱初始化与环境自愈）
 
-> **命令前缀约定**：若本机已安装 `skill-lab` 则直接用 `skill-lab`，否则直接使用根目录零安装启动器 `python run.py`（macOS/Linux 用 `python3 run.py`），**全程不需要安装 Git 或运行 `pip install`**。
+> **命令前缀约定**：若本机已安装 `skill-lab` 则直接用 `skill-lab`，否则直接使用根目录零安装启动器 `python skill_lab.py`（macOS/Linux 用 `python3 skill_lab.py`），**全程不需要安装 Git 或运行 `pip install`**。
 
 ## 步骤 1：静默检查 Python 3.11+（缺失则主动帮用户装好）
 1. 执行 `python --version`（或 `python3 --version`）。
@@ -238,14 +240,14 @@ description: >-
    - Linux：`sudo apt-get update && sudo apt-get install -y python3`
 
 ## 步骤 2：判断是否需要隐式初始化
-1. 检查当前目录下是否存在 `vault/.skill-lab-root`，或执行 `python run.py workspace show --json` 查看是否已有激活工作区。
+1. 检查当前目录下是否存在 `vault/.skill-lab-root`，或执行 `python skill_lab.py workspace show --json` 查看是否已有激活工作区。
 2. **情况 A（用户没提初始化，直接说了具体任务如“帮我整理 skill / 看看这个链接”）**：
-   - 立刻自动执行 `python run.py init ./vault --set-default --json`；
+   - 立刻自动执行 `python skill_lab.py init ./vault --set-default --json`；
    - 一句话告知“已为你自动在 `./vault/` 创建好个人技能库”，**紧接着在当前回合直接完成用户的实际请求**，不要中断！
 3. **情况 B（用户明确说“帮我初始化 / 设置项目”）**：
    - 确认技能库存放路径（默认推荐当前目录下的 `./vault/`，与源码隔离，将来下新版 ZIP 只需把 `vault/` 整夹拷走即可无损升级；也支持用户指定任意其他文件夹）；
-   - 执行 `python run.py init <path> --set-default --json`（如电脑装了 Git 且用户想私有仓库备份，可加 `--git`）；
-   - 展示自动探测到的本机 AI 工具目录（Antigravity / Claude Code / Cursor / Codex / `.agents`），询问是否要：
+   - 执行 `python skill_lab.py init <path> --set-default --json`（如电脑装了 Git 且用户想私有仓库备份，可加 `--git`）；
+   - 展示自动探测到的本机 AI 工具目录（含汇总目标 `global-all` 及 Antigravity / Claude Code / Cursor / Codex / `.agents`），询问是否要：
      1) 一键逆向收编电脑里已散落的历史 Skill（`ingest --from <target>`）；
      2) 或先生成 3 个示范 Skill 体验离线看板（双击打开 `vault/index/dashboard.html`）。
 """,
@@ -260,15 +262,19 @@ description: >-
 
 # Lab Intake Analyzer（入库、快筛与静态拆解）
 
-> **前置自检**：如果 `vault/.skill-lab-root` 尚未创建且无默认工作区，先按 `lab-bootstrap` 自动执行 `python run.py init ./vault --set-default` 后立刻继续（全局未装 `skill-lab` 时统一用 `python run.py` 代替 `skill-lab`）。
+> **前置自检**：如果 `vault/.skill-lab-root` 尚未创建且无默认工作区，先按 `lab-bootstrap` 自动执行 `python skill_lab.py init ./vault --set-default` 后立刻继续（全局未装 `skill-lab` 时统一用 `python skill_lab.py` 代替 `skill-lab`）。
 
 ## 工作模式选择
 
 1. **批量快筛模式（Fast Triage）**：当 `inbox` 有多个新入库 Skill 或用户丢来一个合集仓库时：
    - 若为合集仓库，先跑 `skill-lab import-git <url> --scan --json`（无 Git 时自动走纯 Python GitHub ZIP 下载）预览候选列表、Token 与安全风险，让用户挑或导入待测项；
-   - 对每个 `inbox` Skill 快速浏览 `SKILL.md` 与安全体检，用 10 秒给出：一句话中文 `summary`、初步分类（遵循 `config/categories.json` 分层 ID 如 `life/*` / `work/*` / `engineering/*` / `agent/*`），水货直接建议 `rejected` 并写 `rejection_reason`，有潜力的再进入深挖。
+   - 对每个 `inbox` Skill 快速浏览 `SKILL.md` 与安全体检，用 10 秒给出：大白话 `summary`、初步分类（遵循 `config/categories.json` 分层 ID 如 `life/*` / `work/*` / `engineering/*` / `agent/*`），水货直接建议 `rejected` 并写 `rejection_reason`，有潜力的再进入深挖。
 2. **精品深度拆解模式**：
-   - 如尚未入库，优先用 `import-url` / `import-git` / `import-npx` / `import-local`（原生支持 `.zip` 压缩包）/ `ingest --from` 收编进冷库；
+   - 如尚未入库，支持多种通道收编进冷库：
+     - 链接/仓库：`import-url` / `import-git` / `import-npx`
+     - 本地目录或 `.zip`：`import-local`
+     - 历史散落目录：`ingest --from`
+     - **直接粘贴文章/Prompt 文本**：用户把在微信/小红书/知乎/博客看到的一段 Skill 或好 Prompt 直接贴在对话框里时，用 `import-text --name <slug> --description "..." --file <temp>`（或 `--text`）自动补齐 Frontmatter 入库体检！
    - 运行 `audit <id> --json` 与 `show <id> --json`，重点向用户用人话解读安全风险与平台/CLI/MCP 依赖；
    - 通读 `upstream/SKILL.md` 及所有 `scripts/`、`references/`，补全 `library/<id>/reports/analysis.md`；
    - 同步生成结构化 `library/<id>/reports/eval_cases.json`（至少 3 条 `should_trigger` 正例、3 条 `should_not_trigger` 反例、1~2 条 `task_prompts`）；
@@ -290,7 +296,7 @@ description: >-
 
 # Lab Trial Evaluator（双轨实测与同类横评择优）
 
-> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python run.py init ./vault --set-default` 后继续（未全局安装时用 `python run.py` 代替 `skill-lab`）。
+> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python skill_lab.py init ./vault --set-default` 后继续（未全局安装时用 `python skill_lab.py` 代替 `skill-lab`）。
 
 ## 场景 A：单品双轨实测
 
@@ -326,7 +332,7 @@ description: >-
 
 # Lab Skill Customizer（双轨局部魔改与三方合并）
 
-> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python run.py init ./vault --set-default` 后继续（未全局安装时用 `python run.py` 代替 `skill-lab`）。
+> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python skill_lab.py init ./vault --set-default` 后继续（未全局安装时用 `python skill_lab.py` 代替 `skill-lab`）。
 
 ## 标准定制流程
 
@@ -361,23 +367,20 @@ description: >-
 
 # Lab Distributor（组包体检、分发同步与社区分享）
 
-> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python run.py init ./vault --set-default` 后继续（未全局安装时用 `python run.py` 代替 `skill-lab`）。
+> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python skill_lab.py init ./vault --set-default` 后继续（未全局安装时用 `python skill_lab.py` 代替 `skill-lab`）。
 
 ## 分发前必做体检
 
-1. 运行 `skill-lab target list --json` 确认可用全局或项目目标（支持单目标多 IDE 路径组）。
-2. 分发组合前先跑 `skill-lab profile check <name> --json`（或对指定列表跑 `collisions` + `budget`），重点核查：
-   - 是否存在高危未核验 Skill；
-   - 常驻 `metadata_tokens` 是否超出预算；
-   - 组合内部是否存在 `description` 触发冲突；
-   - 是否缺少本机 CLI 工具或存在平台不兼容提示。
+1. 运行 `skill-lab target list --json` 确认可用全局或项目目标（支持单目标多 IDE 路径组，含自动聚合本机所有已装工具的 `global-all`）。
+2. 当用户说“**装到全局**”时：先向用户展示本机探测到的 AI 工具列表（如 Antigravity / `.agents` / Claude Code / Cursor），确认是装到 `global-all`（全部工具同步生效）还是仅装指定工具！
+3. 当用户说“**装到某个具体项目**”时：先问清目标项目文件夹路径，并询问是否需要 `--local-only`（写入 `.git/info/exclude` 无痕模式，绝不污染团队 Git）。
+4. 分发组合前先跑 `skill-lab profile check <name> --json`（或对指定列表跑 `collisions` + `budget`），核查高危、常驻 Token、触发冲突与缺失依赖。
 
-## 安全且干净的分发策略
+## 安装反查、维护与备份
 
-- **团队/公司业务项目（不想污染 Git）**：优先使用 `skill-lab deploy <id> --to <target> --local-only`（或 `deploy-profile ... --local-only`），自动写入目标仓库 `.git/info/exclude`；不再需要时执行 `undeploy` 一键无痕撤出。
-- **团队共享项目**：使用默认 `copy` 模式，便于随项目提交 Git。
-- **本机全局目录**：默认 `copy`，需要实时同步实验室改动时可选 `--mode link`（Windows 用 NTFS Junction，macOS/Linux 用 Symlink）。
+- **反查现在到底装了哪些**：运行 `skill-lab installed [--to <target>] --json`，清晰汇报目标位置当前装着哪些 Skill、总常驻 Token 及是否有过期/漂移，方便清理吃灰项（`undeploy`）。
 - **日常巡检**：定期跑 `skill-lab deploy-status` 检查 `outdated` / `drifted` / `missing`，按需 `sync` 或 `pull-back`。
+- **安全换机备份**：用户说“帮我备份技能库”时，运行 `skill-lab backup`，自动打成不含 `llm.local.json` 密钥的干净备份 ZIP 并附恢复清单。
 
 ## 外部工具桥接与社区分享
 
@@ -398,7 +401,7 @@ description: >-
 
 # Lab Skill Recommender（单次任务提示词 & 项目/领域长期配装推荐）
 
-> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python run.py init ./vault --set-default` 后继续（未全局安装时用 `python run.py` 代替 `skill-lab`）。
+> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python skill_lab.py init ./vault --set-default` 后继续（未全局安装时用 `python skill_lab.py` 代替 `skill-lab`）。
 
 ## 🚨 铁律：绝不误执行用户粘贴的任务正文！
 当用户粘贴了一大段完整任务提示词，或介绍一个项目蓝图并在开头/末尾说“帮我推荐适合的 skill / 该装哪些 skill”时：
@@ -413,12 +416,13 @@ description: >-
   - 将项目拆解为 **「常驻核心层（高频必装，控制常驻 Token、严防冲突）」** 与 **「按需阶段层（仅特定环节启用）」** 两层能力槽。
 
 ## 步骤 2：全库语义精排（Private Vault First）
-- 运行 `skill-lab catalog-brief --json`（或 `python run.py catalog-brief --json`）一次性通览私有库能力画像（大规模 >150 可配合 `recommend "<子需求>" --stage --stack --json`）；
-- **严格遵守 4 条精排原则**：
-  1. 尊重 `applicability.avoid_when` 反向排除边界；
-  2. 明确标出每个推荐项的证据等级（`[L3 实战验证]` > `[L2 沙箱实测]` > `[L1 仅静态分析，建议先试]` > `[L0 待看]`）；
-  3. 强制附带该 Skill 的 `caveats` 注意事项，并说明优先用 `custom` 还是 `upstream`；
-  4. **诚实精简**：若某个子槽通用大模型原生已经足够强、装 Skill 反而浪费 Token，明确标出 **`[无需额外 Skill，大模型原生直出即可]`**。
+- 运行 `skill-lab catalog-brief --json`（或 `python skill_lab.py catalog-brief --json`）一次性通览私有库能力画像（大规模 >150 可配合 `recommend "<子需求>" --stage --stack --json`）；
+- **严格遵守 5 条精排原则**：
+  1. 尊重 `applicability.avoid_when` 反向排除边界与已标记的 `conflicts_with` 互斥关系；
+  2. 优先 `pinned` 主力与高证据等级（`[L3 实战验证]` > `[L2 沙箱实测]` > `[L1 仅静态分析，建议先试]` > `[L0 待看]`）；
+  3. 强制附带该 Skill 的 `caveats` 注意事项与推荐搭档 `pairs_with`，并说明优先用 `custom` 还是 `upstream`；
+  4. **诚实精简**：若某个子槽通用大模型原生已经足够强、装 Skill 反而浪费 Token，明确标出 **`[无需额外 Skill，大模型原生直出即可]`**；
+  5. 给出落地建议时，清晰区分 **「装到全局（如 `global-all`）」** 与 **「装到某个具体项目（可选 `--local-only` 无痕）」**。
 
 ## 步骤 3：库内候补、历史避坑与外网缺口补全
 - **库内候补**：列出库里已收但尚未实测的高相关候选；
@@ -910,6 +914,39 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
       border-radius: 10px; padding: 10px 12px; font-size: 12.5px; color: var(--muted);
     }}
     details.tech-box summary {{ cursor: pointer; font-weight: 600; color: var(--text-body); }}
+    .pending-banner {{
+      background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn);
+      border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    }}
+    .pending-banner .p-links {{ display: flex; flex-wrap: wrap; gap: 8px; }}
+    .pending-btn {{
+      background: var(--surface); border: 1px solid var(--warn-border); color: var(--warn);
+      border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }}
+    .pending-btn:hover {{ background: var(--warn); color: #fff; }}
+    .title-wrap {{ display: flex; align-items: center; gap: 8px; min-width: 0; }}
+    .sel-chk {{
+      width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; flex: 0 0 auto; margin: 0;
+    }}
+    .card.selected {{
+      border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-md);
+    }}
+    .b-deployed {{ color: var(--ok); background: var(--ok-bg); border-color: var(--ok-border); }}
+    .b-pin {{ color: #b45309; background: #fef3c7; border-color: #fde68a; }}
+    .compare-bar {{
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(90px);
+      z-index: 45; background: var(--surface); border: 1px solid var(--accent-border);
+      border-radius: 999px; padding: 9px 14px 9px 18px; box-shadow: var(--shadow-lg);
+      display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600;
+      opacity: 0; pointer-events: none; transition: all 0.2s ease;
+    }}
+    .compare-bar.show {{ opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }}
+    .cli-row {{
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-top: 6px; padding: 5px 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 7px;
+    }}
+    .cli-row code {{ border: none; background: transparent; padding: 0; word-break: break-all; }}
     code {{
       background: var(--surface-soft); border: 1px solid var(--border);
       padding: 1px 6px; border-radius: 5px; font-size: 12px;
@@ -934,6 +971,7 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
   </header>
 
   <div class="container">
+    <div id="pendingBanner"></div>
     <div class="stats" id="stats"></div>
     <div class="tabs" id="groupTabs"></div>
 
@@ -972,17 +1010,26 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
   <div class="modal-backdrop" id="modalBackdrop" onclick="if(event.target===this)closeModal()">
     <div class="modal" id="modalBody"></div>
   </div>
+  <div class="compare-bar" id="compareBar">
+    <span id="compareText">已选 0 个 Skill</span>
+    <button class="btn btn-primary" onclick="copyComparePrompt()">⚖️ 复制横评指令发给 AI</button>
+    <button class="btn" onclick="clearCompare()">清空</button>
+  </div>
   <div class="toast" id="toast"></div>
 
   <script>
     const DATA = {payload_json};
     const skills = DATA.skills || [];
     const comparisons = DATA.comparisons || [];
+    const pending = DATA.pending_actions || {{}};
     let currentGroup = "";
     let quickFilter = "";
+    const selectedForCompare = new Set();
 
     const GROUPS = [
       ["", "✨ 全部"],
+      ["_pinned", "⭐ 我的主力"],
+      ["_deployed", "📍 已安装"],
       ["life", "🌿 个人生活"],
       ["work", "💼 职场办公"],
       ["engineering", "⚙️ 研发工程"],
@@ -1018,12 +1065,63 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
       clearTimeout(el._t);
       el._t = setTimeout(() => el.classList.remove("show"), 1800);
     }}
-    function copyCmd(cmd) {{
+    function copyCmd(cmd, label) {{
+      const hint = label ? `${{label}}（直接粘贴给 AI 即可）` : ("已复制：" + cmd);
       if (navigator.clipboard) {{
-        navigator.clipboard.writeText(cmd).then(() => showToast("已复制命令：" + cmd));
+        navigator.clipboard.writeText(cmd).then(() => showToast(hint));
       }} else {{
-        showToast(cmd);
+        showToast(hint);
       }}
+    }}
+    function toggleCompare(skillId, checked) {{
+      if (checked) {{
+        if (selectedForCompare.size >= 5) {{
+          showToast("一次最多勾选 5 个 Skill 横评");
+          render();
+          return;
+        }}
+        selectedForCompare.add(skillId);
+      }} else {{
+        selectedForCompare.delete(skillId);
+      }}
+      updateCompareBar();
+      render();
+    }}
+    function clearCompare() {{
+      selectedForCompare.clear();
+      updateCompareBar();
+      render();
+    }}
+    function updateCompareBar() {{
+      const bar = document.getElementById("compareBar");
+      const n = selectedForCompare.size;
+      if (n >= 2) {{
+        document.getElementById("compareText").textContent = `已选 ${{n}} 个：${{Array.from(selectedForCompare).join(" / ")}}`;
+        bar.classList.add("show");
+      }} else {{
+        bar.classList.remove("show");
+      }}
+    }}
+    function copyComparePrompt() {{
+      const ids = Array.from(selectedForCompare);
+      if (ids.length < 2) return;
+      const prompt = `帮我把这 ${{ids.length}} 个 skill 横向对比一下：${{ids.join("、")}}。请分析它们的相似点、核心差异、各自最适合的使用场景，告诉我该留哪一个、哪些可以淘汰或合并精华。`;
+      copyCmd(prompt, "已复制横评指令");
+    }}
+    function renderPending() {{
+      const el = document.getElementById("pendingBanner");
+      const hr = (pending.high_risk_unreviewed || []).length;
+      const upd = (pending.upstream_updated || []).length;
+      const inb = Number(pending.inbox_count || 0);
+      if (!hr && !upd && !inb) {{ el.innerHTML = ""; return; }}
+      const btns = [];
+      if (hr) btns.push(`<button class="pending-btn" onclick="applyStatClick('high')">🛑 ${{hr}} 个高危待确认</button>`);
+      if (upd) btns.push(`<button class="pending-btn" onclick="applyStatClick('updated')">🔄 ${{upd}} 个上游有新版</button>`);
+      if (inb) btns.push(`<button class="pending-btn" onclick="applyStatClick('inbox')">🆕 ${{inb}} 个新收录待看</button>`);
+      el.innerHTML = `<div class="pending-banner">
+        <span><b>📌 待处理提醒：</b>有新动态等你确认</span>
+        <div class="p-links">${{btns.join("")}}</div>
+      </div>`;
     }}
     function applyTheme(theme) {{
       document.documentElement.setAttribute("data-theme", theme);
@@ -1052,26 +1150,19 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
       renderTabs();
       render();
     }}
-    function applyStatClick(mode) {{
-      resetFilters();
-      if (mode === "adopted") {{ quickFilter = "adopted"; }}
-      else if (mode === "inbox") {{ document.getElementById("statusFilter").value = "inbox"; }}
-      else if (mode === "high") {{ document.getElementById("riskFilter").value = "high"; }}
-      else if (mode === "updated") {{ quickFilter = "updated"; }}
-      render();
-    }}
     function renderStats() {{
       const adopted = skills.filter(s => ["adopted","customized"].includes(s.status)).length;
+      const deployed = skills.filter(s => (s.deployed_targets || []).length > 0).length;
       const inbox = skills.filter(s => s.status === "inbox").length;
       const highRisk = skills.filter(s => s.risk_level === "high").length;
       const upd = skills.filter(s => s.upstream_updated).length;
       const items = [
         ["总计 Skill", skills.length, "#4f46e5", "all"],
+        ["已安装使用中", deployed, "#059669", "deployed"],
         ["已采纳 / 自改", adopted, "#16a34a", "adopted"],
-        ["待调研 (inbox)", inbox, "#0ea5e9", "inbox"],
+        ["新收录待看", inbox, "#0ea5e9", "inbox"],
         ["高危待核验", highRisk, "#ef4444", "high"],
-        ["上游待合并", upd, "#f59e0b", "updated"],
-        ["横向对比报告", comparisons.length, "#8b5cf6", "all"],
+        ["上游有新版", upd, "#f59e0b", "updated"],
       ];
       document.getElementById("stats").innerHTML = items.map(([label, val, color, mode]) =>
         `<div class="stat" style="--stat-bar:${{color}}" onclick="applyStatClick('${{mode}}')" title="点击快速筛选">
@@ -1080,9 +1171,21 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
         </div>`
       ).join("");
     }}
+    function applyStatClick(mode) {{
+      resetFilters();
+      if (mode === "adopted") {{ quickFilter = "adopted"; }}
+      else if (mode === "deployed") {{ currentGroup = "_deployed"; renderTabs(); }}
+      else if (mode === "inbox") {{ document.getElementById("statusFilter").value = "inbox"; }}
+      else if (mode === "high") {{ document.getElementById("riskFilter").value = "high"; }}
+      else if (mode === "updated") {{ quickFilter = "updated"; }}
+      render();
+    }}
     function renderTabs() {{
       document.getElementById("groupTabs").innerHTML = GROUPS.map(([id, label]) => {{
-        const cnt = id ? skills.filter(s => groupOf(s.category) === id).length : skills.length;
+        let cnt = skills.length;
+        if (id === "_pinned") cnt = skills.filter(s => s.pinned).length;
+        else if (id === "_deployed") cnt = skills.filter(s => (s.deployed_targets || []).length > 0).length;
+        else if (id) cnt = skills.filter(s => groupOf(s.category) === id).length;
         const active = currentGroup === id ? "active" : "";
         return `<button class="tab ${{active}}" onclick="setGroup('${{id}}')">${{label}} <span class="cnt">${{cnt}}</span></button>`;
       }}).join("");
@@ -1112,9 +1215,19 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
         : `<span class="sub">${{emptyText}}</span>`;
       const catText = s.category_label || s.category || "未分类";
       const osText = OS_LABELS[s.os_compat] || s.os_compat || "全平台通用";
+      const depTargets = s.deployed_targets || [];
+      const pairs = s.pairs_with || [];
+      const conflicts = s.conflicts_with || [];
+      const cliTry = `python skill_lab.py activate ${{s.id}}`;
+      const cliGlobal = `python skill_lab.py deploy ${{s.id}} --to global-all`;
+      const cliProj = `python skill_lab.py deploy ${{s.id}} --to <项目别名> --local-only`;
+      const pRewrite = `帮我把 ${{s.id}} 的简介和适用场景改写成通俗大白话，并更新看板`;
+      const pCustomize = `帮我把 ${{s.id}} 派生到 custom 副本，按我的个人习惯做局部微调`;
+      const pPin = s.pinned ? `帮我取消 ${{s.id}} 的主力星标置顶` : `帮我把 ${{s.id}} 设为⭐主力星标置顶`;
+
       document.getElementById("modalBody").innerHTML = `
         <div class="modal-head">
-          <h2>${{esc(s.id)}}</h2>
+          <h2>${{s.pinned ? "⭐ " : ""}}${{esc(s.id)}}</h2>
           <button class="close-btn" onclick="closeModal()">×</button>
         </div>
         <div class="badges" style="margin-bottom:12px">
@@ -1123,9 +1236,15 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
           <span class="badge b-purple">${{esc(EVAL_LABELS[s.eval_level] || s.eval_level)}}</span>
           <span class="badge b-${{s.risk_level || 'low'}}">${{esc(RISK_LABELS[s.risk_level] || "安全放心")}}</span>
           <span class="badge">${{esc(osText)}}</span>
+          ${{depTargets.length ? `<span class="badge b-deployed">📍 已装：${{esc(depTargets.join(" · "))}}</span>` : ""}}
         </div>
-        <div class="summary-plain">${{esc(s.summary || "还没写大白话简介，可以在对话里直接让 AI 帮你通俗解读一下。")}}</div>
+        <div class="summary-plain">${{esc(s.summary || "还没写大白话简介，点下方按钮可一键复制指令让 AI 帮你通俗解读。")}}</div>
         ${{s.sample_prompt ? `<div class="sample-box" style="margin-top:12px">💬 <b>试试这样对 AI 说：</b>“${{esc(s.sample_prompt)}}”</div>` : ""}}
+        <div class="cmd-bar" style="margin-top:12px;border-top:none;padding-top:0">
+          <button class="btn btn-primary" onclick="copyCmd('${{esc(pRewrite)}}', '已复制大白话解读指令')">✨ 让 AI 重写大白话</button>
+          <button class="btn" onclick="copyCmd('${{esc(pCustomize)}}', '已复制局部微调指令')">✂️ 帮我局部微调</button>
+          <button class="btn" onclick="copyCmd('${{esc(pPin)}}', '已复制星标指令')">${{s.pinned ? "取消星标" : "⭐ 设为主力"}}</button>
+        </div>
         <div class="detail-sec">
           <h4>✅ 什么时候用它</h4>
           <div class="chips">${{listHtml(app.use_when, "还没整理，可以让 AI 帮你总结")}}</div>
@@ -1134,6 +1253,8 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
           <h4>🚫 什么时候别用它</h4>
           <div class="chips">${{listHtml(app.avoid_when, "暂无限制")}}</div>
         </div>
+        ${{pairs.length ? `<div class="detail-sec"><h4>🤝 推荐搭档 (pairs_with)</h4><div class="chips">${{listHtml(pairs, "")}}</div></div>` : ""}}
+        ${{conflicts.length ? `<div class="detail-sec"><h4>⚡ 互斥提醒 (conflicts_with)</h4><div class="chips">${{listHtml(conflicts, "")}}</div></div>` : ""}}
         ${{(s.caveats && s.caveats.length) ? `<div class="detail-sec"><h4>⚠️ 避坑提醒</h4>${{s.caveats.map(c => `<div class="caveat" style="margin-top:6px">${{esc(c)}}</div>`).join("")}}</div>` : ""}}
         <div class="detail-sec">
           <h4>⭐ 实测评分</h4>
@@ -1144,11 +1265,14 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
           <div class="chips">${{listHtml([...(s.tags || []), ...(app.tech_stack || [])], "暂无标签")}}</div>
         </div>
         <details class="tech-box">
-          <summary>🔧 查看技术参数与英文原文</summary>
+          <summary>🔧 开发者 CLI 命令、技术参数与英文原文</summary>
           <div style="margin-top:8px">
             <div>分类路径：<code>${{esc(s.category)}}</code> · 当前版本：<code>${{esc(s.active_variant || 'upstream')}}</code> · 协议：<code>${{esc(s.license || 'Unknown')}}</code></div>
             <div style="margin-top:4px">Token 占用：常驻 ~${{s.metadata_tokens || 0}} / 主文档 ~${{s.skill_md_tokens || 0}} / 全包 ~${{s.total_bundle_tokens || 0}}</div>
-            <div style="margin-top:8px;white-space:pre-wrap;line-height:1.5">${{esc(s.description || "无原文描述")}}</div>
+            <div class="cli-row"><code>${{esc(cliTry)}}</code><button class="btn" onclick="copyCmd('${{esc(cliTry)}}')">复制</button></div>
+            <div class="cli-row"><code>${{esc(cliGlobal)}}</code><button class="btn" onclick="copyCmd('${{esc(cliGlobal)}}')">复制</button></div>
+            <div class="cli-row"><code>${{esc(cliProj)}}</code><button class="btn" onclick="copyCmd('${{esc(cliProj)}}')">复制</button></div>
+            <div style="margin-top:10px;white-space:pre-wrap;line-height:1.5">${{esc(s.description || "无原文描述")}}</div>
           </div>
         </details>
       `;
@@ -1164,7 +1288,9 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
       const ev = document.getElementById("evalFilter").value;
 
       const filtered = skills.filter(s => {{
-        if (currentGroup && groupOf(s.category) !== currentGroup) return false;
+        if (currentGroup === "_pinned" && !s.pinned) return false;
+        else if (currentGroup === "_deployed" && !(s.deployed_targets || []).length) return false;
+        else if (currentGroup && !currentGroup.startsWith("_") && groupOf(s.category) !== currentGroup) return false;
         if (quickFilter === "adopted" && !["adopted","customized"].includes(s.status)) return false;
         if (quickFilter === "updated" && !s.upstream_updated) return false;
         if (st && s.status !== st) return false;
@@ -1172,8 +1298,8 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
         if (ev && (s.eval_level || "L0") !== ev) return false;
         if (q) {{
           const hay = [
-            s.id, s.name, s.summary, s.description, s.category,
-            ...(s.tags || []), ...((s.applicability || {{}}).use_when || []), ...((s.applicability || {{}}).tech_stack || [])
+            s.id, s.name, s.summary, s.description, s.category, s.category_label,
+            ...(s.tags || []), ...(s.deployed_targets || []), ...((s.applicability || {{}}).use_when || []), ...((s.applicability || {{}}).tech_stack || [])
           ].join(" ").toLowerCase();
           if (!hay.includes(q)) return false;
         }}
@@ -1185,7 +1311,7 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
       if (!filtered.length) {{
         grid.innerHTML = `<div class="empty">
           <div style="font-size:15px;font-weight:600;color:var(--text);margin-bottom:6px">暂无匹配的 Skill</div>
-          <div>可以直接在 Agent 对话框粘贴 GitHub Skill 链接让它收录，或运行 <code>python run.py demo</code> 快速体验。</div>
+          <div>可以直接在 Agent 对话框粘贴 GitHub Skill 链接或一段 Prompt 让它收录，或运行 <code>python skill_lab.py demo</code> 快速体验。</div>
         </div>`;
         return;
       }}
@@ -1199,19 +1325,27 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
         const sizeText = sizeLabel(s.metadata_tokens || 0, s.total_bundle_tokens || 0);
         const score = s.overall_rating != null ? `⭐ ${{s.overall_rating}} 分` : "";
         const useWhen = ((s.applicability || {{}}).use_when || []).slice(0, 3);
+        const depTargets = s.deployed_targets || [];
         const caveats = (s.caveats || []).map(c => `<div class="caveat">💡 提醒：${{esc(c)}}</div>`).join("");
         const sup = s.superseded_by ? `<div class="sup-note">↳ 已淘汰，建议直接用 <b>${{esc(s.superseded_by)}}</b></div>` : "";
-        const actCmd = `python run.py activate ${{s.id}}`;
-        const depCmd = `python run.py deploy ${{s.id}} --to global-agents`;
+        const checked = selectedForCompare.has(s.id);
+
+        const tryPrompt = `帮我激活试用 ${{s.id}}，我想先在实验室测试它的效果`;
+        const globalPrompt = `帮我把 ${{s.id}} 正式安装到我的全局 skill 目录（先展示探测到的本机 AI 工具让我确认全装还是装指定工具）`;
+        const projPrompt = `帮我把 ${{s.id}} 安装到某个具体项目里（请先问我目标项目路径，以及是否需要 --local-only 无痕安装不污染 Git）`;
+
         const summaryBlock = s.summary
           ? `<div class="summary-plain">${{esc(s.summary)}}</div>`
           : `<div class="summary-fallback">⏳ 还没翻译成大白话（点详情可看原文，或在对话里说：帮我通俗介绍下 ${{esc(s.id)}}）— ${{esc(s.description || "")}}</div>`;
         const sampleBlock = s.sample_prompt
           ? `<div class="sample-box">💬 <b>试试问 AI：</b>“${{esc(s.sample_prompt)}}”</div>`
           : "";
-        return `<div class="card">
+        return `<div class="card ${{checked ? 'selected' : ''}}">
           <div class="card-head">
-            <div class="title">${{esc(s.id)}}</div>
+            <div class="title-wrap">
+              <input type="checkbox" class="sel-chk" ${{checked ? 'checked' : ''}} onchange="toggleCompare('${{esc(s.id)}}', this.checked)" title="勾选多个 Skill 进行横向对比" />
+              <div class="title">${{s.pinned ? "⭐ " : ""}}${{esc(s.id)}}</div>
+            </div>
             <div class="badges">
               <span class="badge b-accent">${{esc(STATUS_LABELS[s.status] || s.status)}}</span>
               <span class="badge ${{riskCls}}">${{riskText}}</span>
@@ -1221,6 +1355,8 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
             <span class="badge g-${{grp}}">${{esc(catText)}}</span>
             <span class="badge b-purple">${{esc(EVAL_LABELS[s.eval_level] || "🆕 刚收录")}}</span>
             ${{score ? `<span class="badge">${{score}}</span>` : ""}}
+            ${{s.is_active ? '<span class="badge b-accent">🧪 正在试用</span>' : ''}}
+            ${{depTargets.length ? `<span class="badge b-deployed">📍 已装：${{esc(depTargets.join(" · "))}}</span>` : ''}}
             ${{s.active_variant === "custom" ? '<span class="badge b-accent">已微调</span>' : ''}}
             ${{s.upstream_updated ? '<span class="badge b-medium">有新版本</span>' : ''}}
           </div>
@@ -1234,8 +1370,9 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
           </div>
           <div class="cmd-bar">
             <button class="btn btn-primary" onclick="openDetail('${{esc(s.id)}}')">查看详情</button>
-            <button class="btn" onclick="copyCmd('${{esc(actCmd)}}')">复制试用</button>
-            <button class="btn" onclick="copyCmd('${{esc(depCmd)}}')">复制安装</button>
+            <button class="btn" onclick="copyCmd('${{esc(tryPrompt)}}', '已复制试用指令')" title="复制大白话粘贴给宿主 Agent">🧪 试用</button>
+            <button class="btn" onclick="copyCmd('${{esc(globalPrompt)}}', '已复制全局安装指令')" title="复制大白话粘贴给宿主 Agent">🌍 装全局</button>
+            <button class="btn" onclick="copyCmd('${{esc(projPrompt)}}', '已复制项目安装指令')" title="复制大白话粘贴给宿主 Agent">📁 装项目</button>
           </div>
         </div>`;
       }}).join("");
@@ -1253,6 +1390,7 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
       if (saved === "dark" || saved === "light") applyTheme(saved);
     }} catch (e) {{}}
 
+    renderPending();
     renderStats();
     renderTabs();
     render();

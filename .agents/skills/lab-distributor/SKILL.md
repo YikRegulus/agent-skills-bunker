@@ -9,23 +9,20 @@ description: >-
 
 # Lab Distributor（组包体检、分发同步与社区分享）
 
-> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python run.py init ./vault --set-default` 后继续（未全局安装时用 `python run.py` 代替 `skill-lab`）。
+> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python skill_lab.py init ./vault --set-default` 后继续（未全局安装时用 `python skill_lab.py` 代替 `skill-lab`）。
 
 ## 分发前必做体检
 
-1. 运行 `skill-lab target list --json` 确认可用全局或项目目标（支持单目标多 IDE 路径组）。
-2. 分发组合前先跑 `skill-lab profile check <name> --json`（或对指定列表跑 `collisions` + `budget`），重点核查：
-   - 是否存在高危未核验 Skill；
-   - 常驻 `metadata_tokens` 是否超出预算；
-   - 组合内部是否存在 `description` 触发冲突；
-   - 是否缺少本机 CLI 工具或存在平台不兼容提示。
+1. 运行 `skill-lab target list --json` 确认可用全局或项目目标（支持单目标多 IDE 路径组，含自动聚合本机所有已装工具的 `global-all`）。
+2. 当用户说“**装到全局**”时：先向用户展示本机探测到的 AI 工具列表（如 Antigravity / `.agents` / Claude Code / Cursor），确认是装到 `global-all`（全部工具同步生效）还是仅装指定工具！
+3. 当用户说“**装到某个具体项目**”时：先问清目标项目文件夹路径，并询问是否需要 `--local-only`（写入 `.git/info/exclude` 无痕模式，绝不污染团队 Git）。
+4. 分发组合前先跑 `skill-lab profile check <name> --json`（或对指定列表跑 `collisions` + `budget`），核查高危、常驻 Token、触发冲突与缺失依赖。
 
-## 安全且干净的分发策略
+## 安装反查、维护与备份
 
-- **团队/公司业务项目（不想污染 Git）**：优先使用 `skill-lab deploy <id> --to <target> --local-only`（或 `deploy-profile ... --local-only`），自动写入目标仓库 `.git/info/exclude`；不再需要时执行 `undeploy` 一键无痕撤出。
-- **团队共享项目**：使用默认 `copy` 模式，便于随项目提交 Git。
-- **本机全局目录**：默认 `copy`，需要实时同步实验室改动时可选 `--mode link`（Windows 用 NTFS Junction，macOS/Linux 用 Symlink）。
+- **反查现在到底装了哪些**：运行 `skill-lab installed [--to <target>] --json`，清晰汇报目标位置当前装着哪些 Skill、总常驻 Token 及是否有过期/漂移，方便清理吃灰项（`undeploy`）。
 - **日常巡检**：定期跑 `skill-lab deploy-status` 检查 `outdated` / `drifted` / `missing`，按需 `sync` 或 `pull-back`。
+- **安全换机备份**：用户说“帮我备份技能库”时，运行 `skill-lab backup`，自动打成不含 `llm.local.json` 密钥的干净备份 ZIP 并附恢复清单。
 
 ## 外部工具桥接与社区分享
 

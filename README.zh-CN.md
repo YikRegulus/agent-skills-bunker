@@ -31,7 +31,7 @@
 1. 在 GitHub 点击 **`Code → Download ZIP`**，解压到任意文件夹（如 `D:\我的AI技能库`）。
 2. 用 **Antigravity / Claude Code / Cursor / Codex** 直接打开这个解压文件夹。
 3. **直接说话提需求**（如“帮我整理电脑里的 skill”或直接丢一个 GitHub Skill 链接）：
-   - 根目录内置的 `AGENTS.md`、`CLAUDE.md`、`run.py` 与 6 个 `lab-*` 元 Skill 会自动检测 Python（缺失时主动询问帮你安装）、1 秒静默建好 `./vault/`、无 Git 时自动走纯 Python GitHub ZIP 通道拉取（也支持直接导入 `.zip` 压缩包），全程零切换窗口。
+   - 根目录内置的 `AGENTS.md`、`CLAUDE.md`、`skill_lab.py` 与 6 个 `lab-*` 元 Skill 会自动检测 Python（缺失时主动询问帮你安装）、1 秒静默建好 `./vault/`、无 Git 时自动走纯 Python GitHub ZIP 通道拉取（也支持直接导入 `.zip` 压缩包或直接粘贴一段 Prompt 文本），全程零切换窗口。
    - 以后下新版 ZIP 升级时，把旧目录里的 `./vault/` 整个拷过去即 100% 无损保留数据！
 
 ### 方式 B：开发者命令行方式（`git clone` + 全局命令）
@@ -72,11 +72,11 @@ skill-lab demo ./demo-vault
 ## 常用 CLI 速查（均支持 `--workspace <dir>` 与 `--json`）
 
 - **初始化与多库切换**：`init` / `workspace show|use` / `demo`
-- **随手囤货与入库**：`wish add|list|remove|import-all` / `import-url` / `import-git [--scan|--skill|--all]` / `import-npx` / `import-local` / `ingest [--from]` / `new`
-- **体检、看板与维护**：`audit` / `risk-review` / `collisions` / `budget` / `reindex` / `dashboard` / `check-updates` / `update` / `prune-rejected` / `doctor --fix`
+- **随手囤货与入库**：`wish add|list|remove|import-all` / `import-url` / `import-git [--scan|--skill|--all]` / `import-npx` / `import-local`（含 `.zip`）/ `import-text`（粘贴正文入库）/ `ingest [--from]` / `new`
+- **体检、看板与维护**：`audit` / `risk-review` / `collisions` / `budget` / `reindex`（自动联动刷新 `dashboard.html`）/ `dashboard` / `check-updates` / `update` / `prune-rejected` / `backup`（无密钥换机备份）/ `doctor --fix`
 - **横评与推荐**：`compare [--save]` / `comparisons` / `supersede` / `catalog-brief` / `recommend`
 - **试用与三方魔改**：`activate` / `deactivate` / `active` / `customize` / `diff [--mode 3way]` / `mark-merged` / `reset-custom`
-- **组包、分发与分享**：`profile list|check` / `export-curated` / `pack export|import` / `target init|add|list` / `deploy [--local-only] [--trial]` / `deploy-profile` / `undeploy` / `deploy-status` / `sync` / `pull-back`
+- **组包、分发与分享**：`profile list|check` / `export-curated` / `pack export|import` / `target init|add|list`（含 `global-all`）/ `deploy [--local-only] [--trial]` / `deploy-profile` / `undeploy` / `installed`（反查已装列表与 Token）/ `deploy-status` / `sync` / `pull-back`
 - **独立大模型模式（可选）**：`llm config|show|test` / `ai analyze` / `ai triage` / `ai compare` / `ai recommend`
 
 ---

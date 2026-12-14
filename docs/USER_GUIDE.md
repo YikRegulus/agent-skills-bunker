@@ -22,14 +22,14 @@
 ### 方式 A：零门槛开箱（强烈推荐非程序岗 — 不用装 Git、不用 `pip install`、甚至不用手动敲命令！）
 
 1. **在 GitHub 页面点击绿色 `Code` → `Download ZIP`**，把压缩包下载到电脑上；
-2. **选择一个文件夹解压**，例如 `D:\我的AI技能库`（解压后里面会看到 `run.py`、`AGENTS.md`、`src/` 等文件）；
+2. **选择一个文件夹解压**，例如 `D:\我的AI技能库`（解压后里面会看到 `skill_lab.py`、`AGENTS.md`、`src/` 等文件）；
 3. **直接用你的 Agent 客户端（Antigravity / Claude Code / Cursor / Codex）打开这个解压后的文件夹**；
 4. **直接开口说话，想干嘛就说啥**——甚至不用专门说“帮我初始化”：
    - 你可以直接说：**“帮我初始化这个项目”**（Agent 会引导你确认放在 `./vault/` 或自选文件夹，并询问要不要把电脑里已有 Skill 收编进来）；
    - **或者直接说你的真实需求**，比如：**“帮我整理一下我电脑里以前装的 skill”** 或 **“帮我看看这个链接里的 skill 干嘛的、安不安全：`https://github.com/...`”**！
    - *后台全自动发生的事*：
      - Agent 通过根目录自带的 `AGENTS.md` + `lab-bootstrap` 自动检测你的 Python 环境（如果电脑没装 Python 3.11+，会主动征求你同意，调用 `winget`/`brew`/`apt` 帮你一键装好）；
-     - 检测到 `./vault/` 尚未创建时，**1 秒静默自动运行 `python run.py init ./vault --set-default`** 建好你的个人技能库，然后**当场立刻继续完成你的实际需求**；
+     - 检测到 `./vault/` 尚未创建时，**1 秒静默自动运行 `python skill_lab.py init ./vault --set-default`** 建好你的个人技能库，然后**当场立刻继续完成你的实际需求**；
      - 你电脑完全没装 Git 也没关系——拉取 GitHub 仓库或子目录链接时会自动走纯 Python ZIP 下载通道，也支持直接把网上下载的 `.zip` 压缩包拖进来导入；
      - **以后官方发布新版 ZIP 升级时**：只需把你旧文件夹里的 **`vault/` 整个文件夹复制进新版解压目录**，所有收集的 Skill、评分、横评报告和魔改记录 100% 无损保留！
 
@@ -257,14 +257,18 @@ skill-lab mark-merged <id>               # 上游更新合并完成后推进基�
 
 ### 3. 注册目标并分发到全局或具体业务项目
 ```powershell
-# 查看自动探测到的全局目标（global-agents / global-antigravity / global-claude / global-cursor / global-codex）
+# 查看自动探测到的全局目标（含一键覆盖本机所有工具的 global-all，以及各客户端独立别名）
 skill-lab target list
 
 # 注册一个具体业务项目（支持同时挂多个 IDE 目录组！）
 skill-lab target add my-work-app D:\projects\work-app\.agents\skills D:\projects\work-app\.claude\skills
 
-# 分发到个人全局（可选 --mode link 使用跨平台软链/NTFS Junction 实时同步）
-skill-lab deploy weekly-report-pro --to global-agents
+# 分发到本机全部 AI 工具全局目录（或指定 global-agents / global-claude 等）
+skill-lab deploy weekly-report-pro --to global-all
+
+# 反查现在全局和各项目里到底装着哪些 Skill、一共占了多少常驻 Token
+skill-lab installed
+skill-lab installed --to global-all
 
 # 【强烈推荐】无痕分发到公司/团队项目（写入 .git/info/exclude，绝不污染团队 git status！）
 skill-lab deploy weekly-report-pro --to my-work-app --local-only
@@ -287,7 +291,8 @@ skill-lab undeploy weekly-report-pro --from my-work-app
 skill-lab check-updates                  # 秒级检查全库 Git 上游有无新版
 skill-lab doctor --fix                   # 一致性自检（自动刷新手改文件哈希、安全扫描与悬空引用）
 skill-lab prune-rejected --dry-run       # 瘦身已淘汰 skill 的大文件，但保留去重指纹和避坑记忆
-skill-lab dashboard                      # 刷新离线交互看板 index/dashboard.html（双击即看）
+skill-lab backup                         # 一键安全打包备份 vault/（自动剔除 llm.local.json 密钥，附换机恢复清单）
+skill-lab dashboard                      # 手动刷新看板（平时任何改动均已自动联动刷新 index/dashboard.html）
 
 # 导出扁平目录 + ATTRIBUTIONS.md（可直接对接 runkids/skillshare 或 Skills-Manager）
 skill-lab export-curated --profile curated-all

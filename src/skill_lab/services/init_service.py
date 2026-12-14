@@ -84,7 +84,7 @@ def init_workspace(
     if is_engine_source_dir(root):
         warnings.append(
             "Target directory is the skill-lab engine root. "
-            "Recommended: initialize inside `./vault` (e.g. `python run.py init ./vault --set-default`) "
+            "Recommended: initialize inside `./vault` (e.g. `python skill_lab.py init ./vault --set-default`) "
             "or a separate folder so engine updates and open-source publishing stay cleanly isolated."
         )
 
@@ -131,10 +131,11 @@ def init_workspace(
         skill_file = ws.agents_skills_dir / skill_name / "SKILL.md"
         _write_if_missing_text(skill_file, skill_md)
 
-    # Auto-detect local AI agent directories into targets.local.json
+    # Auto-detect local AI agent directories into targets.local.json + build global-all aggregate
     detected = detect_local_agent_targets()
     if force or not ws.targets_local.exists():
         targets_map: dict[str, Any] = {}
+        all_global_paths: list[str] = []
         for item in detected:
             if item["exists"] or item["parent_exists"] or item["alias"] == "global-agents":
                 targets_map[item["alias"]] = {
@@ -143,6 +144,15 @@ def init_workspace(
                     "paths": [item["raw_path"]],
                     "description": item["description"],
                 }
+                if item["raw_path"] not in all_global_paths:
+                    all_global_paths.append(item["raw_path"])
+        if all_global_paths:
+            targets_map["global-all"] = {
+                "scope": "global",
+                "mode": "copy",
+                "paths": all_global_paths,
+                "description": "All detected local AI Agent global directories at once",
+            }
         atomic_write_json(ws.targets_local, {"targets": targets_map})
 
     idx_info = rebuild_index(ws, generate_dashboard=True)

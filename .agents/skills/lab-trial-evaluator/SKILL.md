@@ -8,7 +8,7 @@ description: >-
 
 # Lab Trial Evaluator（双轨实测与同类横评择优）
 
-> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python run.py init ./vault --set-default` 后继续（未全局安装时用 `python run.py` 代替 `skill-lab`）。
+> **前置自检**：若尚未初始化工作区，先按 `lab-bootstrap` 自动执行 `python skill_lab.py init ./vault --set-default` 后继续（未全局安装时用 `python skill_lab.py` 代替 `skill-lab`）。
 
 ## 场景 A：单品双轨实测
 

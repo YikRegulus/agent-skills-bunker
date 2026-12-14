@@ -164,9 +164,11 @@ def recommend_for_scenario(
         v = m.get("active_variant", "upstream")
         sec = (m.get("security") or {}).get(v) or (m.get("security") or {}).get("upstream") or {}
         metrics = (m.get("metrics") or {}).get(v) or (m.get("metrics") or {}).get("upstream") or {}
+        curation = m.get("curation") or {}
         return {
             "id": m["id"],
             "score": score,
+            "pinned": bool(m.get("pinned", False)),
             "category": m.get("category"),
             "status": m.get("status"),
             "eval_level": m.get("eval_level", "L0"),
@@ -176,6 +178,8 @@ def recommend_for_scenario(
             "metadata_tokens": metrics.get("metadata_tokens", 0),
             "summary": m.get("summary") or m.get("description", "")[:140],
             "caveats": m.get("caveats", []),
+            "pairs_with": curation.get("pairs_with") or [],
+            "conflicts_with": curation.get("conflicts_with") or [],
             "matched_terms": scored["matched_terms"],
         }
 
@@ -200,6 +204,19 @@ def recommend_for_scenario(
         env = (m.get("environment") or {}).get(v) or (m.get("environment") or {}).get("upstream") or {}
         cli_tools.update(env.get("detected_cli_tools") or [])
     cli_status = check_local_cli_availability(sorted(cli_tools))
+
+    # Surface declared pairs_with suggestions and conflicts_with warnings
+    bundle_id_set = {m["id"] for m in bundle_metas}
+    declared_conflicts: list[dict[str, str]] = []
+    suggested_partners: list[dict[str, str]] = []
+    for m in bundle_metas:
+        cur = m.get("curation") or {}
+        for c_id in cur.get("conflicts_with") or []:
+            if c_id in bundle_id_set and m["id"] < c_id:
+                declared_conflicts.append({"skill_a": m["id"], "skill_b": c_id})
+        for p_id in cur.get("pairs_with") or []:
+            if p_id not in bundle_id_set:
+                suggested_partners.append({"from": m["id"], "partner": p_id})
 
     # Related comparisons
     involved_ids = {m["id"] for _, m, _ in (top_verified + top_candidates + rejected_hits[:3])}
@@ -234,6 +251,8 @@ def recommend_for_scenario(
             "checked_skills": [m["id"] for m in bundle_metas],
             "budget": budget,
             "collisions": collisions,
+            "declared_conflicts": declared_conflicts,
+            "suggested_partners": suggested_partners,
             "missing_cli_tools": cli_status["missing"],
         },
         "gap_hint": (

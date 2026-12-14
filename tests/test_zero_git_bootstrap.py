@@ -1,4 +1,4 @@
-"""Tests for zero-install run.py, nested ./vault/ discovery & mount sharing, local .zip import, zero-Git GitHub ZIP fallback, and root meta-skill parity."""
+"""Tests for zero-install skill_lab.py, nested ./vault/ discovery & mount sharing, local .zip import, zero-Git GitHub ZIP fallback, and root meta-skill parity."""
 
 from __future__ import annotations
 
@@ -17,8 +17,17 @@ import zipfile
 from skill_lab.fs_utils import atomic_write_text
 from skill_lab.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths, resolve_workspace
 from skill_lab.services.activate_service import activate_skill, deactivate_skill
+from skill_lab.services.deploy_service import deploy_skill, list_installed, target_add
 from skill_lab.services.init_service import init_workspace
-from skill_lab.services.library_service import import_git, import_local, import_url, scan_git
+from skill_lab.services.library_service import (
+    backup_vault,
+    import_git,
+    import_local,
+    import_text,
+    import_url,
+    scan_git,
+    update_meta,
+)
 from skill_lab.templates import META_SKILLS
 
 
@@ -68,15 +77,16 @@ class TestZeroGitBootstrap(unittest.TestCase):
                 os.environ[k] = v
         self._tmp.cleanup()
 
-    def test_root_run_py_and_meta_skills_parity(self) -> None:
+    def test_root_launcher_and_meta_skills_parity(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent
-        run_py = repo_root / "run.py"
-        self.assertTrue(run_py.is_file())
+        launcher_py = repo_root / "skill_lab.py"
+        self.assertTrue(launcher_py.is_file())
+        self.assertFalse((repo_root / "run.py").exists())
         self.assertTrue((repo_root / "AGENTS.md").is_file())
         self.assertTrue((repo_root / "CLAUDE.md").is_file())
 
         proc = subprocess.run(
-            [sys.executable, str(run_py), "--version"],
+            [sys.executable, str(launcher_py), "--version"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -92,10 +102,10 @@ class TestZeroGitBootstrap(unittest.TestCase):
             self.assertEqual(p.read_text(encoding="utf-8").replace("\r\n", "\n"), expected.replace("\r\n", "\n"))
 
     def test_nested_vault_auto_discovery_and_zero_switch_activation(self) -> None:
-        # Simulate an unzipped release folder with run.py + .agents/skills/lab-*
+        # Simulate an unzipped release folder with skill_lab.py + .agents/skills/lab-*
         unzip_dir = self.tmp_dir / "skill-lab-unzipped"
         (unzip_dir / ".agents" / "skills" / "lab-bootstrap").mkdir(parents=True)
-        atomic_write_text(unzip_dir / "run.py", "# mock launcher\n")
+        atomic_write_text(unzip_dir / "skill_lab.py", "# mock launcher\n")
         atomic_write_text(unzip_dir / ".agents" / "skills" / "lab-bootstrap" / "SKILL.md", "---\nname: lab-bootstrap\ndescription: x\n---\n")
 
         vault_dir = unzip_dir / "vault"
@@ -185,6 +195,54 @@ class TestZeroGitBootstrap(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_import_text_pin_pairs_installed_and_secret_free_backup(self) -> None:
+        vault = self.tmp_dir / "vault_extras"
+        init_workspace(vault)
+        ws = WorkspacePaths(root=vault)
+
+        # Pasted plain text without frontmatter gets auto-wrapped cleanly
+        r_txt = import_text(
+            ws,
+            "# Meeting Notes Polisher\nTurn messy transcripts into crisp bullet decisions.",
+            name="meeting-polisher",
+            description="Turn raw meeting notes into structured summaries.",
+            category="work/writing-docs",
+        )
+        self.assertEqual(r_txt["id"], "meeting-polisher")
+
+        # Update pinned, pairs_with, conflicts_with -> auto-refreshes dashboard.html!
+        update_meta(
+            ws,
+            "meeting-polisher",
+            summary="把杂乱会议记录整理成清晰纪要和待办",
+            pinned=True,
+            pairs_with=["docx"],
+            conflicts_with=["old-memo"],
+        )
+        dash_html = ws.dashboard_html.read_text(encoding="utf-8")
+        self.assertIn("meeting-polisher", dash_html)
+        self.assertIn("把杂乱会议记录整理成清晰纪要和待办", dash_html)
+        self.assertIn("global-all", dash_html)
+
+        # Deploy to custom target & verify reverse lookup `installed` + live dashboard badge
+        tgt_dir = self.tmp_dir / "my_proj" / ".agents" / "skills"
+        target_add(ws, "my-proj", [str(tgt_dir)])
+        deploy_skill(ws, "meeting-polisher", "my-proj")
+        ins = list_installed(ws, target_alias="my-proj")
+        self.assertEqual(ins["target_count"], 1)
+        self.assertEqual(ins["targets"][0]["skill_count"], 1)
+        self.assertIn("my-proj", ws.dashboard_html.read_text(encoding="utf-8"))
+
+        # Secret-free backup excludes config/llm.local.json and includes RESTORE_CHECKLIST.md
+        atomic_write_text(ws.config_dir / "llm.local.json", '{"api_key": "sk-SUPER-SECRET"}\n')
+        bk = backup_vault(ws)
+        with zipfile.ZipFile(bk["backup_path"], "r") as zf:
+            names = zf.namelist()
+            self.assertIn("RESTORE_CHECKLIST.md", names)
+            self.assertNotIn("vault/config/llm.local.json", names)
+            self.assertNotIn("vault/config/targets.local.json", names)
+            self.assertIn("vault/library/meeting-polisher/meta.json", names)
 
 
 if __name__ == "__main__":

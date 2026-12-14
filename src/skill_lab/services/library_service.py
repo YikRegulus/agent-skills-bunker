@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 import os
 import re
@@ -218,6 +219,7 @@ def _import_from_prepared_dir(
         "tags": [],
         "status": "customized" if create_as_original else "inbox",
         "eval_level": "L0",
+        "pinned": False,
         "pruned": False,
         "applicability": {
             "use_when": [],
@@ -238,6 +240,8 @@ def _import_from_prepared_dir(
             "superseded_by": None,
             "supersedes": [],
             "compared_in": [],
+            "pairs_with": [],
+            "conflicts_with": [],
             "rejection_reason": "",
         },
         "active_variant": active_variant,
@@ -981,6 +985,9 @@ def update_meta(
     tags: list[str] | None = None,
     status: str | None = None,
     eval_level: str | None = None,
+    pinned: bool | None = None,
+    pairs_with: list[str] | None = None,
+    conflicts_with: list[str] | None = None,
     rating: dict[str, float | None] | None = None,
     applicability: dict[str, Any] | None = None,
     caveats: list[str] | None = None,
@@ -1034,6 +1041,14 @@ def update_meta(
             app["skill_type"] = st
     if caveats is not None:
         meta["caveats"] = [c.strip() for c in caveats if c.strip()]
+    if pinned is not None:
+        meta["pinned"] = bool(pinned)
+    if pairs_with is not None:
+        cur = meta.setdefault("curation", {})
+        cur["pairs_with"] = sorted({p.strip() for p in pairs_with if p.strip() and p.strip() != skill_id})
+    if conflicts_with is not None:
+        cur = meta.setdefault("curation", {})
+        cur["conflicts_with"] = sorted({c.strip() for c in conflicts_with if c.strip() and c.strip() != skill_id})
     if notes is not None:
         meta["notes"] = notes
     if active_variant is not None:
@@ -1149,6 +1164,7 @@ def export_catalog_brief(ws: WorkspacePaths, *, include_rejected: bool = False) 
         brief_items.append(
             {
                 "id": m["id"],
+                "pinned": bool(m.get("pinned", False)),
                 "category": m.get("category", "other/uncategorized"),
                 "status": status,
                 "eval_level": m.get("eval_level", "L0"),
@@ -1161,6 +1177,8 @@ def export_catalog_brief(ws: WorkspacePaths, *, include_rejected: bool = False) 
                 "tags": m.get("tags", []),
                 "caveats": m.get("caveats", []),
                 "compared_in": curation.get("compared_in", []),
+                "pairs_with": curation.get("pairs_with", []),
+                "conflicts_with": curation.get("conflicts_with", []),
             }
         )
 
@@ -1168,6 +1186,133 @@ def export_catalog_brief(ws: WorkspacePaths, *, include_rejected: bool = False) 
         "skill_count": len(brief_items),
         "skills": brief_items,
         "rejected_pitfalls": rejected_notes,
+    }
+
+
+def import_text(
+    ws: WorkspacePaths,
+    content: str,
+    *,
+    skill_id: str | None = None,
+    name: str | None = None,
+    description: str | None = None,
+    category: str | None = None,
+    source_url: str = "",
+    note: str = "",
+    force: bool = False,
+) -> dict[str, Any]:
+    """Import a skill directly from pasted text or prompt (auto-wraps YAML frontmatter if missing)."""
+    text = content.strip()
+    if not text:
+        raise SkillLabError("Pasted content is empty.")
+
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    has_frontmatter = normalized.startswith("---\n") and "\n---" in normalized[4:]
+    if not has_frontmatter:
+        derived_name = slugify(name or skill_id or "pasted-skill")
+        derived_desc = (description or "").strip() or f"Imported skill from pasted notes ({derived_name})."
+        wrapped = (
+            f"---\nname: {derived_name}\ndescription: >-\n  {derived_desc}\n---\n\n{normalized}\n"
+        )
+    else:
+        wrapped = normalized + "\n"
+
+    with tempfile.TemporaryDirectory(prefix="skill_lab_text_") as tmp:
+        sdir = Path(tmp) / (slugify(skill_id or name or "pasted-skill"))
+        sdir.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(sdir / "SKILL.md", wrapped)
+        res = _import_from_prepared_dir(
+            ws,
+            sdir,
+            source={"type": "local", "url": source_url or "pasted-text"},
+            skill_id=skill_id,
+            category=category,
+            force=force,
+        )
+        if note:
+            update_meta(ws, res["id"], notes=note)
+        return res
+
+
+def backup_vault(ws: WorkspacePaths, *, output_path: str | Path | None = None) -> dict[str, Any]:
+    """Create a clean, secret-free ZIP backup of the entire vault with a human-readable restore checklist."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    out = (
+        Path(output_path).expanduser().resolve()
+        if output_path
+        else (ws.dist_dir / f"vault-backup-{stamp}.zip").resolve()
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    excluded_rel_prefixes = (
+        ".git/",
+        ".skill-lab/",
+        "dist/",
+        "playground/",
+        "__pycache__/",
+    )
+    excluded_exact = {
+        "config/llm.local.json",
+        "config/targets.local.json",
+    }
+
+    # Build a helpful restore checklist inside the backup archive
+    deps_state = read_json(ws.deployments_json, {"deployments": []}) or {"deployments": []}
+    metas = load_all_metas(ws)
+    checklist_lines = [
+        f"# skill-lab 个人技能库备份恢复清单（{now_iso()}）",
+        "",
+        f"- 技能总数：{len(metas)}",
+        "- 安全说明：本备份已自动剔除 `config/llm.local.json`（API 密钥）与 `config/targets.local.json`（旧电脑本地路径），可安全保存或迁移到新电脑。",
+        "",
+        "## 新电脑 2 步恢复",
+        "1. 下载新版 `skill-lab` 压缩包并解压；",
+        "2. 将本备份压缩包内的 `vault/` 整个解压到新版目录中（覆盖空 `vault/`），运行 `python skill_lab.py target init` 与 `python skill_lab.py dashboard` 即可恢复！",
+        "",
+        "## 备份前的外部安装记录（供新电脑参考重装）",
+    ]
+    if deps_state.get("deployments"):
+        for d in deps_state["deployments"]:
+            checklist_lines.append(
+                f"- `{d.get('skill_id')}` ({d.get('variant')}) → `{d.get('target_alias')}` (`{d.get('target_path')}`)"
+            )
+    else:
+        checklist_lines.append("- （暂无外部安装记录）")
+    checklist_text = "\n".join(checklist_lines) + "\n"
+
+    file_count = 0
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("RESTORE_CHECKLIST.md", checklist_text.encode("utf-8"))
+        for root_dir, dirnames, filenames in os.walk(ws.root):
+            rel_root = Path(root_dir).relative_to(ws.root).as_posix()
+            rel_prefix = "" if rel_root == "." else rel_root + "/"
+            dirnames[:] = sorted(
+                d
+                for d in dirnames
+                if d not in (".git", "__pycache__", ".venv", ".skill-lab", "dist")
+                and not (rel_prefix + d + "/").startswith(excluded_rel_prefixes)
+            )
+            for fname in sorted(filenames):
+                if fname in (".DS_Store", "Thumbs.db"):
+                    continue
+                rel_file = rel_prefix + fname
+                if rel_file in excluded_exact:
+                    continue
+                if rel_file.startswith(excluded_rel_prefixes) and rel_file != "playground/README.md":
+                    continue
+                if rel_file.startswith(".agents/skills/"):
+                    parts = rel_file.split("/")
+                    if len(parts) >= 3 and not is_protected_meta_skill(parts[2]):
+                        continue
+                full_path = Path(root_dir) / fname
+                zf.write(full_path, arcname=f"vault/{rel_file}")
+                file_count += 1
+
+    return {
+        "backup_path": str(out),
+        "file_count": file_count,
+        "size_bytes": out.stat().st_size,
+        "excluded_secrets": sorted(excluded_exact),
     }
 
 

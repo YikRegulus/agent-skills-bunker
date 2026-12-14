@@ -63,6 +63,8 @@ def _active_variant_summary(
     meta: dict[str, Any],
     cat_labels: dict[str, str],
     group_labels: dict[str, str],
+    active_ids: set[str],
+    deployed_by_skill: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
     variant = meta.get("active_variant", "upstream")
     metrics_map = meta.get("metrics") or {}
@@ -78,6 +80,8 @@ def _active_variant_summary(
     grp_id = cat_id.split("/", 1)[0] if "/" in cat_id else "other"
     grp_cn = group_labels.get(grp_id, grp_id)
     cat_cn = cat_labels.get(cat_id, cat_id.split("/")[-1])
+    dep_list = deployed_by_skill.get(meta["id"], [])
+    dep_targets = sorted({str(d.get("target_alias", "")) for d in dep_list if d.get("target_alias")})
 
     return {
         "id": meta["id"],
@@ -90,6 +94,9 @@ def _active_variant_summary(
         "tags": meta.get("tags", []),
         "status": meta.get("status", "inbox"),
         "eval_level": meta.get("eval_level", "L0"),
+        "pinned": bool(meta.get("pinned", False)),
+        "is_active": meta["id"] in active_ids,
+        "deployed_targets": dep_targets,
         "pruned": bool(meta.get("pruned", False)),
         "active_variant": variant,
         "has_custom": bool(meta.get("has_custom", False)),
@@ -101,6 +108,8 @@ def _active_variant_summary(
         "superseded_by": curation.get("superseded_by"),
         "supersedes": curation.get("supersedes") or [],
         "compared_in": curation.get("compared_in") or [],
+        "pairs_with": curation.get("pairs_with") or [],
+        "conflicts_with": curation.get("conflicts_with") or [],
         "rejection_reason": curation.get("rejection_reason", ""),
         "risk_level": s.get("risk_level", "low"),
         "risk_reviewed": bool(sec_map.get("reviewed", False)),
@@ -203,13 +212,34 @@ def _render_catalog_md(ws: WorkspacePaths, catalog: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def rebuild_index(ws: WorkspacePaths, *, generate_dashboard: bool = False) -> dict[str, Any]:
+def rebuild_index(ws: WorkspacePaths, *, generate_dashboard: bool = True) -> dict[str, Any]:
     metas = load_all_metas(ws)
     comparisons = load_comparisons(ws)
     cat_cfg = read_json(ws.categories_config, default_categories_config()) or default_categories_config()
     group_labels = {g["id"]: g["label"] for g in cat_cfg.get("groups", [])}
     cat_labels = {c["id"]: c["label"] for c in cat_cfg.get("categories", [])}
-    skills = [_active_variant_summary(ws, m, cat_labels, group_labels) for m in metas]
+
+    active_state = read_json(ws.active_json, {"active": {}}) or {"active": {}}
+    active_ids = set((active_state.get("active") or {}).keys())
+
+    deps_state = read_json(ws.deployments_json, {"deployments": []}) or {"deployments": []}
+    deployed_by_skill: dict[str, list[dict[str, Any]]] = {}
+    for d in deps_state.get("deployments", []):
+        sid = d.get("skill_id")
+        if sid:
+            deployed_by_skill.setdefault(sid, []).append(d)
+
+    skills = [
+        _active_variant_summary(ws, m, cat_labels, group_labels, active_ids, deployed_by_skill)
+        for m in metas
+    ]
+    skills.sort(key=lambda s: (not s["pinned"], s["id"]))
+
+    pending_actions = {
+        "high_risk_unreviewed": [s["id"] for s in skills if s["risk_level"] == "high" and not s["risk_reviewed"]],
+        "upstream_updated": [s["id"] for s in skills if s["upstream_updated"]],
+        "inbox_count": sum(1 for s in skills if s["status"] == "inbox"),
+    }
 
     catalog = {
         "schema_version": 1,
@@ -217,6 +247,7 @@ def rebuild_index(ws: WorkspacePaths, *, generate_dashboard: bool = False) -> di
         "generated_at": now_iso(),
         "skill_count": len(skills),
         "comparison_count": len(comparisons),
+        "pending_actions": pending_actions,
         "skills": skills,
         "comparisons": comparisons,
     }
