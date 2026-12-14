@@ -619,154 +619,511 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
   <title>skill-lab Dashboard — {ws_name}</title>
   <style>
     :root {{
-      --bg: #0f172a; --panel: #1e293b; --panel-2: #263348; --text: #f1f5f9;
-      --muted: #94a3b8; --border: #334155; --accent: #38bdf8;
-      --ok: #22c55e; --warn: #f59e0b; --danger: #ef4444; --purple: #a78bfa;
+      --bg: #f6f8fc;
+      --bg-glow-1: rgba(99, 102, 241, 0.08);
+      --bg-glow-2: rgba(14, 165, 233, 0.08);
+      --surface: #ffffff;
+      --surface-soft: #f8fafc;
+      --surface-hover: #f1f5f9;
+      --text: #0f172a;
+      --text-body: #334155;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --accent: #4f46e5;
+      --accent-soft: #eef2ff;
+      --accent-border: #c7d2fe;
+      --ok: #15803d; --ok-bg: #dcfce7; --ok-border: #bbf7d0;
+      --warn: #b45309; --warn-bg: #fef3c7; --warn-border: #fde68a;
+      --danger: #b91c1c; --danger-bg: #fee2e2; --danger-border: #fecaca;
+      --purple: #6d28d9; --purple-bg: #f5f3ff; --purple-border: #ddd6fe;
+      --life-fg: #047857; --life-bg: #ecfdf5; --life-bd: #a7f3d0;
+      --work-fg: #1d4ed8; --work-bg: #eff6ff; --work-bd: #bfdbfe;
+      --eng-fg: #6d28d9; --eng-bg: #f5f3ff; --eng-bd: #ddd6fe;
+      --agent-fg: #c2410c; --agent-bg: #fff7ed; --agent-bd: #fed7aa;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 2px 6px rgba(15, 23, 42, 0.03);
+      --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+      --shadow-lg: 0 20px 50px rgba(15, 23, 42, 0.16);
+      --header-bg: rgba(255, 255, 255, 0.86);
+    }}
+    [data-theme="dark"] {{
+      --bg: #0b1120;
+      --bg-glow-1: rgba(99, 102, 241, 0.14);
+      --bg-glow-2: rgba(56, 189, 248, 0.10);
+      --surface: #131c31;
+      --surface-soft: #1a2540;
+      --surface-hover: #223052;
+      --text: #f1f5f9;
+      --text-body: #cbd5e1;
+      --muted: #94a3b8;
+      --border: #253352;
+      --border-strong: #33466d;
+      --accent: #818cf8;
+      --accent-soft: rgba(129, 140, 248, 0.14);
+      --accent-border: rgba(129, 140, 248, 0.35);
+      --ok: #4ade80; --ok-bg: rgba(34, 197, 94, 0.14); --ok-border: rgba(34, 197, 94, 0.3);
+      --warn: #fbbf24; --warn-bg: rgba(245, 158, 11, 0.14); --warn-border: rgba(245, 158, 11, 0.32);
+      --danger: #f87171; --danger-bg: rgba(239, 68, 68, 0.16); --danger-border: rgba(239, 68, 68, 0.35);
+      --purple: #c4b5fd; --purple-bg: rgba(167, 139, 250, 0.14); --purple-border: rgba(167, 139, 250, 0.32);
+      --life-fg: #34d399; --life-bg: rgba(16, 185, 129, 0.14); --life-bd: rgba(16, 185, 129, 0.3);
+      --work-fg: #60a5fa; --work-bg: rgba(59, 130, 246, 0.14); --work-bd: rgba(59, 130, 246, 0.3);
+      --eng-fg: #c084fc; --eng-bg: rgba(168, 85, 247, 0.14); --eng-bd: rgba(168, 85, 247, 0.3);
+      --agent-fg: #fb923c; --agent-bg: rgba(249, 115, 22, 0.14); --agent-bd: rgba(249, 115, 22, 0.3);
+      --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.25);
+      --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.36);
+      --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.55);
+      --header-bg: rgba(19, 28, 49, 0.85);
     }}
     * {{ box-sizing: border-box; }}
     body {{
-      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-      background: var(--bg); color: var(--text); line-height: 1.5;
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background-color: var(--bg);
+      background-image:
+        radial-gradient(ellipse 65% 40% at 15% 0%, var(--bg-glow-1), transparent),
+        radial-gradient(ellipse 55% 35% at 85% 0%, var(--bg-glow-2), transparent);
+      color: var(--text);
+      line-height: 1.55;
+      min-height: 100vh;
     }}
     header {{
-      padding: 20px 28px; border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      background: var(--header-bg);
+      border-bottom: 1px solid var(--border);
+    }}
+    .header-inner {{
+      max-width: 1320px; margin: 0 auto; padding: 16px 24px;
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
-      background: linear-gradient(135deg, #0f172a 0%, #172554 100%);
     }}
-    h1 {{ margin: 0; font-size: 20px; letter-spacing: 0.3px; }}
-    .sub {{ color: var(--muted); font-size: 13px; }}
-    .container {{ max-width: 1320px; margin: 0 auto; padding: 20px 24px 48px; }}
-    .stats {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }}
+    .brand {{ display: flex; align-items: center; gap: 12px; }}
+    .logo {{
+      width: 38px; height: 38px; border-radius: 11px;
+      background: linear-gradient(135deg, #4f46e5 0%, #0ea5e9 100%);
+      color: #fff; font-weight: 800; font-size: 16px;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28);
+    }}
+    h1 {{ margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.2px; }}
+    .sub {{ color: var(--muted); font-size: 12.5px; }}
+    .header-right {{ display: flex; align-items: center; gap: 12px; }}
+    .pill-count {{
+      font-size: 12.5px; color: var(--muted); background: var(--surface-soft);
+      border: 1px solid var(--border); padding: 5px 12px; border-radius: 999px;
+    }}
+    .theme-btn {{
+      background: var(--surface); color: var(--text); border: 1px solid var(--border);
+      border-radius: 999px; padding: 6px 13px; font-size: 12.5px; font-weight: 600;
+      cursor: pointer; transition: all 0.15s ease; box-shadow: var(--shadow-sm);
+    }}
+    .theme-btn:hover {{ border-color: var(--accent); color: var(--accent); }}
+    .container {{ max-width: 1320px; margin: 0 auto; padding: 22px 24px 60px; }}
+    .stats {{
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+      gap: 12px; margin-bottom: 18px;
+    }}
     .stat {{
-      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 15px 17px; box-shadow: var(--shadow-sm); position: relative; overflow: hidden;
+      cursor: pointer; transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
     }}
-    .stat .label {{ font-size: 12px; color: var(--muted); }}
-    .stat .val {{ font-size: 24px; font-weight: 700; margin-top: 4px; }}
+    .stat::before {{
+      content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+      background: var(--stat-bar, var(--accent));
+    }}
+    .stat:hover {{ transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--accent-border); }}
+    .stat .label {{ font-size: 12px; color: var(--muted); font-weight: 500; }}
+    .stat .val {{ font-size: 26px; font-weight: 800; margin-top: 4px; letter-spacing: -0.5px; }}
+    .tabs {{
+      display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px;
+    }}
+    .tab {{
+      border: 1px solid var(--border); background: var(--surface); color: var(--text-body);
+      border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      transition: all 0.15s ease; box-shadow: var(--shadow-sm);
+    }}
+    .tab:hover {{ border-color: var(--accent-border); color: var(--accent); }}
+    .tab.active {{
+      background: var(--accent); color: #ffffff; border-color: var(--accent);
+      box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25);
+    }}
+    .tab .cnt {{
+      font-size: 11px; padding: 1px 7px; border-radius: 999px;
+      background: rgba(100, 116, 139, 0.12);
+    }}
+    .tab.active .cnt {{ background: rgba(255, 255, 255, 0.22); color: #fff; }}
     .controls {{
-      display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px;
-      background: var(--panel); padding: 12px; border-radius: 10px; border: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px;
+      background: var(--surface); padding: 12px 14px; border-radius: 14px;
+      border: 1px solid var(--border); box-shadow: var(--shadow-sm);
     }}
     input, select {{
-      background: var(--bg); color: var(--text); border: 1px solid var(--border);
-      border-radius: 7px; padding: 8px 12px; font-size: 13px;
+      background: var(--surface-soft); color: var(--text); border: 1px solid var(--border);
+      border-radius: 9px; padding: 9px 13px; font-size: 13px; outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }}
-    input {{ flex: 1 1 260px; }}
-    .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }}
+    input:focus, select:focus {{
+      border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+    }}
+    input {{ flex: 1 1 280px; }}
+    .reset-btn {{
+      background: transparent; color: var(--muted); border: 1px dashed var(--border-strong);
+      border-radius: 9px; padding: 8px 12px; font-size: 12.5px; cursor: pointer;
+    }}
+    .reset-btn:hover {{ color: var(--accent); border-color: var(--accent); }}
+    .grid {{
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(365px, 1fr)); gap: 16px;
+    }}
     .card {{
-      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-      padding: 16px; display: flex; flex-direction: column; gap: 10px;
-      transition: border-color 0.15s ease;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      padding: 18px; display: flex; flex-direction: column; gap: 11px;
+      box-shadow: var(--shadow-sm);
+      transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
     }}
-    .card:hover {{ border-color: var(--accent); }}
-    .card-head {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }}
-    .title {{ font-size: 16px; font-weight: 700; word-break: break-word; }}
-    .badges {{ display: flex; flex-wrap: wrap; gap: 6px; }}
+    .card:hover {{
+      transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--accent-border);
+    }}
+    .card-head {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }}
+    .title {{ font-size: 16px; font-weight: 750; color: var(--text); word-break: break-word; }}
+    .badges {{ display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }}
     .badge {{
-      font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 600;
-      border: 1px solid var(--border); background: var(--panel-2);
+      font-size: 11.5px; padding: 2.5px 9px; border-radius: 999px; font-weight: 600;
+      border: 1px solid var(--border); background: var(--surface-soft); color: var(--text-body);
     }}
-    .b-low {{ color: var(--ok); border-color: rgba(34,197,94,0.4); }}
-    .b-medium {{ color: var(--warn); border-color: rgba(245,158,11,0.4); }}
-    .b-high {{ color: var(--danger); border-color: rgba(239,68,68,0.5); background: rgba(239,68,68,0.12); }}
-    .b-accent {{ color: var(--accent); border-color: rgba(56,189,248,0.4); }}
-    .b-purple {{ color: var(--purple); border-color: rgba(167,139,250,0.4); }}
-    .summary {{ font-size: 13px; color: #cbd5e1; }}
-    .meta-row {{ font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 12px; }}
-    .caveat {{ font-size: 12px; color: #fde68a; background: rgba(245,158,11,0.1); padding: 6px 9px; border-radius: 6px; }}
+    .b-low {{ color: var(--ok); background: var(--ok-bg); border-color: var(--ok-border); }}
+    .b-medium {{ color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }}
+    .b-high {{ color: var(--danger); background: var(--danger-bg); border-color: var(--danger-border); }}
+    .b-accent {{ color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }}
+    .b-purple {{ color: var(--purple); background: var(--purple-bg); border-color: var(--purple-border); }}
+    .g-life {{ color: var(--life-fg); background: var(--life-bg); border-color: var(--life-bd); }}
+    .g-work {{ color: var(--work-fg); background: var(--work-bg); border-color: var(--work-bd); }}
+    .g-engineering {{ color: var(--eng-fg); background: var(--eng-bg); border-color: var(--eng-bd); }}
+    .g-agent {{ color: var(--agent-fg); background: var(--agent-bg); border-color: var(--agent-bd); }}
+    .summary {{ font-size: 13.5px; color: var(--text-body); line-height: 1.6; }}
+    .chips {{ display: flex; flex-wrap: wrap; gap: 6px; }}
+    .chip {{
+      font-size: 11.5px; color: var(--muted); background: var(--surface-soft);
+      border: 1px solid var(--border); padding: 2px 8px; border-radius: 6px;
+    }}
+    .meta-strip {{
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px;
+      font-size: 12px; color: var(--muted);
+      background: var(--surface-soft); border-radius: 10px; padding: 9px 11px;
+    }}
+    .caveat {{
+      font-size: 12px; color: var(--warn); background: var(--warn-bg);
+      border: 1px solid var(--warn-border); padding: 7px 10px; border-radius: 9px;
+    }}
+    .sup-note {{
+      font-size: 12px; color: var(--danger); background: var(--danger-bg);
+      border: 1px solid var(--danger-border); padding: 7px 10px; border-radius: 9px;
+    }}
     .cmd-bar {{
-      display: flex; gap: 6px; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; gap: 7px; margin-top: auto;
+      padding-top: 10px; border-top: 1px solid var(--border);
     }}
-    button {{
-      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
-      border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer;
+    .btn {{
+      background: var(--surface-soft); color: var(--text-body); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 11px; font-size: 12px; font-weight: 600;
+      cursor: pointer; transition: all 0.15s ease;
     }}
-    button:hover {{ border-color: var(--accent); color: var(--accent); }}
-    .empty {{ text-align: center; padding: 48px; color: var(--muted); background: var(--panel); border-radius: 12px; }}
-    .section-title {{ margin: 28px 0 12px; font-size: 16px; color: var(--accent); }}
-    .comp-list {{ display: grid; gap: 8px; }}
-    .comp-item {{ background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; font-size: 13px; }}
+    .btn:hover {{ background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }}
+    .btn-primary {{
+      background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border);
+    }}
+    .btn-primary:hover {{ background: var(--accent); color: #fff; border-color: var(--accent); }}
+    .empty {{
+      grid-column: 1 / -1; text-align: center; padding: 56px 24px;
+      color: var(--muted); background: var(--surface); border: 1px dashed var(--border-strong);
+      border-radius: 16px;
+    }}
+    .section-title {{
+      margin: 34px 0 12px; font-size: 16px; font-weight: 700; color: var(--text);
+      display: flex; align-items: center; gap: 8px;
+    }}
+    .comp-list {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }}
+    .comp-item {{
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 13px 16px; font-size: 13px; box-shadow: var(--shadow-sm);
+    }}
+    .comp-item .path {{ color: var(--muted); font-size: 12px; margin-top: 3px; font-family: ui-monospace, monospace; }}
+    /* Modal */
+    .modal-backdrop {{
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);
+      backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center;
+      z-index: 50; padding: 18px;
+    }}
+    .modal-backdrop.open {{ display: flex; }}
+    .modal {{
+      background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
+      max-width: 640px; width: 100%; max-height: 86vh; overflow-y: auto;
+      padding: 22px 24px; box-shadow: var(--shadow-lg);
+    }}
+    .modal-head {{ display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }}
+    .modal-head h2 {{ margin: 0; font-size: 19px; }}
+    .close-btn {{
+      background: var(--surface-soft); border: 1px solid var(--border); color: var(--muted);
+      width: 32px; height: 32px; border-radius: 999px; cursor: pointer; font-size: 16px;
+    }}
+    .close-btn:hover {{ color: var(--text); border-color: var(--border-strong); }}
+    .detail-sec {{ margin-top: 14px; }}
+    .detail-sec h4 {{ margin: 0 0 6px; font-size: 12.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; }}
+    .bar-row {{ display: flex; align-items: center; gap: 10px; font-size: 12.5px; margin: 5px 0; }}
+    .bar-label {{ width: 92px; color: var(--muted); }}
+    .bar-track {{ flex: 1; height: 8px; border-radius: 999px; background: var(--surface-soft); overflow: hidden; border: 1px solid var(--border); }}
+    .bar-fill {{ height: 100%; background: linear-gradient(90deg, #4f46e5, #0ea5e9); border-radius: 999px; }}
+    .toast {{
+      position: fixed; bottom: 24px; right: 24px; z-index: 60;
+      background: #0f172a; color: #ffffff; padding: 10px 16px; border-radius: 10px;
+      font-size: 13px; font-weight: 500; box-shadow: var(--shadow-md);
+      opacity: 0; transform: translateY(10px); pointer-events: none;
+      transition: all 0.2s ease;
+    }}
+    .toast.show {{ opacity: 1; transform: translateY(0); }}
+    code {{
+      background: var(--surface-soft); border: 1px solid var(--border);
+      padding: 1px 6px; border-radius: 5px; font-size: 12px;
+    }}
   </style>
 </head>
 <body>
   <header>
-    <div>
-      <h1>skill-lab Dashboard · {ws_name}</h1>
-      <div class="sub">离线零依赖交互看板 · 生成时间：{generated}</div>
+    <div class="header-inner">
+      <div class="brand">
+        <div class="logo">SL</div>
+        <div>
+          <h1>skill-lab Dashboard · {ws_name}</h1>
+          <div class="sub">离线零依赖交互看板 · 生成时间：{generated}</div>
+        </div>
+      </div>
+      <div class="header-right">
+        <span class="pill-count" id="summary-line"></span>
+        <button class="theme-btn" id="themeToggle" onclick="toggleTheme()">🌙 深色</button>
+      </div>
     </div>
-    <div class="sub" id="summary-line"></div>
   </header>
+
   <div class="container">
     <div class="stats" id="stats"></div>
+    <div class="tabs" id="groupTabs"></div>
+
     <div class="controls">
-      <input id="q" type="search" placeholder="搜索 Skill 名称、中文简介、适用场景、标签或分类..." />
-      <select id="groupFilter">
-        <option value="">全部分组</option>
-        <option value="life">个人生活助手 (life)</option>
-        <option value="work">职场工作助手 (work)</option>
-        <option value="engineering">研发工程 (engineering)</option>
-        <option value="agent">Agent 生态 (agent)</option>
-        <option value="other">其他 (other)</option>
-      </select>
+      <input id="q" type="search" placeholder="🔍 搜索 Skill 名称、中文简介、适用场景、技术栈、标签或分类..." />
       <select id="statusFilter">
         <option value="">全部状态</option>
-        <option value="inbox">inbox (待调研)</option>
-        <option value="analyzed">analyzed (已分析)</option>
-        <option value="trialing">trialing (试用中)</option>
         <option value="adopted">adopted (已采纳)</option>
         <option value="customized">customized (已魔改)</option>
+        <option value="trialing">trialing (试用中)</option>
+        <option value="analyzed">analyzed (已分析)</option>
+        <option value="inbox">inbox (待调研)</option>
         <option value="rejected">rejected (已淘汰)</option>
         <option value="archived">archived (已归档)</option>
       </select>
       <select id="riskFilter">
-        <option value="">全部风险</option>
-        <option value="low">low</option>
-        <option value="medium">medium</option>
-        <option value="high">high</option>
+        <option value="">全部安全等级</option>
+        <option value="low">🟢 low (低风险)</option>
+        <option value="medium">🟡 medium (中风险)</option>
+        <option value="high">🔴 high (高危拦截)</option>
       </select>
+      <select id="evalFilter">
+        <option value="">全部证据等级</option>
+        <option value="L3">L3 实战验证</option>
+        <option value="L2">L2 沙箱实测</option>
+        <option value="L1">L1 静态拆解</option>
+        <option value="L0">L0 待调研</option>
+      </select>
+      <button class="reset-btn" onclick="resetFilters()">重置筛选</button>
     </div>
+
     <div class="grid" id="grid"></div>
     <div id="comparisons-section"></div>
   </div>
+
+  <div class="modal-backdrop" id="modalBackdrop" onclick="if(event.target===this)closeModal()">
+    <div class="modal" id="modalBody"></div>
+  </div>
+  <div class="toast" id="toast"></div>
+
   <script>
     const DATA = {payload_json};
     const skills = DATA.skills || [];
     const comparisons = DATA.comparisons || [];
+    let currentGroup = "";
+    let quickFilter = "";
+
+    const GROUPS = [
+      ["", "✨ 全部"],
+      ["life", "🌿 个人生活"],
+      ["work", "💼 职场办公"],
+      ["engineering", "⚙️ 研发工程"],
+      ["agent", "🤖 Agent 生态"],
+      ["other", "📦 未分类"],
+    ];
+    const EVAL_LABELS = {{
+      L3: "L3 实战验证", L2: "L2 沙箱实测", L1: "L1 静态拆解", L0: "L0 待调研"
+    }};
+    const STATUS_LABELS = {{
+      adopted: "已采纳", customized: "已魔改", trialing: "试用中",
+      analyzed: "已分析", inbox: "待调研", rejected: "已淘汰", archived: "已归档"
+    }};
 
     function esc(s) {{
       return String(s ?? "").replace(/[&<>"']/g, c => ({{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}}[c]));
     }}
-    function copyCmd(btn, cmd) {{
-      navigator.clipboard?.writeText(cmd).then(() => {{
-        const orig = btn.textContent;
-        btn.textContent = "已复制!";
-        setTimeout(() => btn.textContent = orig, 1200);
-      }});
+    function showToast(msg) {{
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), 1800);
+    }}
+    function copyCmd(cmd) {{
+      if (navigator.clipboard) {{
+        navigator.clipboard.writeText(cmd).then(() => showToast("已复制命令：" + cmd));
+      }} else {{
+        showToast(cmd);
+      }}
+    }}
+    function applyTheme(theme) {{
+      document.documentElement.setAttribute("data-theme", theme);
+      document.getElementById("themeToggle").textContent = theme === "dark" ? "☀️ 浅色" : "🌙 深色";
+      try {{ localStorage.setItem("skill-lab-theme", theme); }} catch (e) {{}}
+    }}
+    function toggleTheme() {{
+      const cur = document.documentElement.getAttribute("data-theme") || "light";
+      applyTheme(cur === "dark" ? "light" : "dark");
+    }}
+    function groupOf(cat) {{
+      return (cat || "other/uncategorized").split("/")[0] || "other";
+    }}
+    function setGroup(grp) {{
+      currentGroup = grp;
+      renderTabs();
+      render();
+    }}
+    function resetFilters() {{
+      currentGroup = "";
+      quickFilter = "";
+      document.getElementById("q").value = "";
+      document.getElementById("statusFilter").value = "";
+      document.getElementById("riskFilter").value = "";
+      document.getElementById("evalFilter").value = "";
+      renderTabs();
+      render();
+    }}
+    function applyStatClick(mode) {{
+      resetFilters();
+      if (mode === "adopted") {{ quickFilter = "adopted"; }}
+      else if (mode === "inbox") {{ document.getElementById("statusFilter").value = "inbox"; }}
+      else if (mode === "high") {{ document.getElementById("riskFilter").value = "high"; }}
+      else if (mode === "updated") {{ quickFilter = "updated"; }}
+      render();
     }}
     function renderStats() {{
       const adopted = skills.filter(s => ["adopted","customized"].includes(s.status)).length;
+      const inbox = skills.filter(s => s.status === "inbox").length;
       const highRisk = skills.filter(s => s.risk_level === "high").length;
       const upd = skills.filter(s => s.upstream_updated).length;
-      const stats = [
-        ["总计 Skill", skills.length],
-        ["已采纳 / 自改", adopted],
-        ["待调研 (inbox)", skills.filter(s => s.status === "inbox").length],
-        ["高危待核验", highRisk],
-        ["上游待合并", upd],
-        ["横向对比报告", comparisons.length],
+      const items = [
+        ["总计 Skill", skills.length, "#4f46e5", "all"],
+        ["已采纳 / 自改", adopted, "#16a34a", "adopted"],
+        ["待调研 (inbox)", inbox, "#0ea5e9", "inbox"],
+        ["高危待核验", highRisk, "#ef4444", "high"],
+        ["上游待合并", upd, "#f59e0b", "updated"],
+        ["横向对比报告", comparisons.length, "#8b5cf6", "all"],
       ];
-      document.getElementById("stats").innerHTML = stats.map(([l, v]) =>
-        `<div class="stat"><div class="label">${{l}}</div><div class="val">${{v}}</div></div>`
+      document.getElementById("stats").innerHTML = items.map(([label, val, color, mode]) =>
+        `<div class="stat" style="--stat-bar:${{color}}" onclick="applyStatClick('${{mode}}')" title="点击快速筛选">
+          <div class="label">${{label}}</div>
+          <div class="val">${{val}}</div>
+        </div>`
       ).join("");
+    }}
+    function renderTabs() {{
+      document.getElementById("groupTabs").innerHTML = GROUPS.map(([id, label]) => {{
+        const cnt = id ? skills.filter(s => groupOf(s.category) === id).length : skills.length;
+        const active = currentGroup === id ? "active" : "";
+        return `<button class="tab ${{active}}" onclick="setGroup('${{id}}')">${{label}} <span class="cnt">${{cnt}}</span></button>`;
+      }}).join("");
+    }}
+    function openDetail(skillId) {{
+      const s = skills.find(x => x.id === skillId);
+      if (!s) return;
+      const app = s.applicability || {{}};
+      const rt = s.rating || {{}};
+      const dims = [
+        ["综合推荐度", rt.overall],
+        ["Safety 安全", rt.safety],
+        ["Quality 增益", rt.quality],
+        ["Reliability 触发", rt.reliability],
+        ["Cost 性价比", rt.cost],
+      ];
+      const bars = dims.map(([name, val]) => {{
+        const pct = val != null ? Math.min(100, Math.max(0, (Number(val) / 5) * 100)) : 0;
+        return `<div class="bar-row">
+          <span class="bar-label">${{name}}</span>
+          <div class="bar-track"><div class="bar-fill" style="width:${{pct}}%"></div></div>
+          <span style="width:36px;text-align:right;font-weight:600">${{val != null ? val : "-"}}</span>
+        </div>`;
+      }}).join("");
+      const listHtml = (arr, emptyText) => (arr && arr.length)
+        ? arr.map(x => `<span class="chip">${{esc(x)}}</span>`).join("")
+        : `<span class="sub">${{emptyText}}</span>`;
+      document.getElementById("modalBody").innerHTML = `
+        <div class="modal-head">
+          <h2>${{esc(s.id)}}</h2>
+          <button class="close-btn" onclick="closeModal()">×</button>
+        </div>
+        <div class="badges" style="margin-bottom:12px">
+          <span class="badge g-${{groupOf(s.category)}}">${{esc(s.category)}}</span>
+          <span class="badge b-accent">${{esc(STATUS_LABELS[s.status] || s.status)}}</span>
+          <span class="badge b-purple">${{esc(EVAL_LABELS[s.eval_level] || s.eval_level)}}</span>
+          <span class="badge b-${{s.risk_level || 'low'}}">风险: ${{esc(s.risk_level || 'low')}}</span>
+          <span class="badge">变体: ${{esc(s.active_variant || 'upstream')}}</span>
+          <span class="badge">License: ${{esc(s.license || 'Unknown')}}</span>
+        </div>
+        <div class="summary">${{esc(s.summary || "暂无中文简介")}}</div>
+        <div class="detail-sec">
+          <h4>原文 Description</h4>
+          <div class="sub" style="background:var(--surface-soft);padding:10px 12px;border-radius:10px;border:1px solid var(--border)">${{esc(s.description || "无")}}</div>
+        </div>
+        <div class="detail-sec">
+          <h4>4 维评分</h4>
+          ${{bars}}
+        </div>
+        <div class="detail-sec">
+          <h4>✅ 适用场景 (use_when)</h4>
+          <div class="chips">${{listHtml(app.use_when, "待补充")}}</div>
+        </div>
+        <div class="detail-sec">
+          <h4>🚫 不适用边界 (avoid_when)</h4>
+          <div class="chips">${{listHtml(app.avoid_when, "待补充")}}</div>
+        </div>
+        <div class="detail-sec">
+          <h4>标签与技术栈</h4>
+          <div class="chips">${{listHtml([...(s.tags || []), ...(app.tech_stack || [])], "暂无标签")}}</div>
+        </div>
+        ${{(s.caveats && s.caveats.length) ? `<div class="detail-sec"><h4>⚠️ 注意事项 (caveats)</h4>${{s.caveats.map(c => `<div class="caveat" style="margin-top:6px">${{esc(c)}}</div>`).join("")}}</div>` : ""}}
+      `;
+      document.getElementById("modalBackdrop").classList.add("open");
+    }}
+    function closeModal() {{
+      document.getElementById("modalBackdrop").classList.remove("open");
     }}
     function render() {{
       const q = document.getElementById("q").value.trim().toLowerCase();
-      const grp = document.getElementById("groupFilter").value;
       const st = document.getElementById("statusFilter").value;
       const rk = document.getElementById("riskFilter").value;
+      const ev = document.getElementById("evalFilter").value;
+
       const filtered = skills.filter(s => {{
-        if (grp && !(s.category || "").startsWith(grp + "/") && s.category !== grp) return false;
+        if (currentGroup && groupOf(s.category) !== currentGroup) return false;
+        if (quickFilter === "adopted" && !["adopted","customized"].includes(s.status)) return false;
+        if (quickFilter === "updated" && !s.upstream_updated) return false;
         if (st && s.status !== st) return false;
         if (rk && s.risk_level !== rk) return false;
+        if (ev && (s.eval_level || "L0") !== ev) return false;
         if (q) {{
           const hay = [
             s.id, s.name, s.summary, s.description, s.category,
@@ -776,47 +1133,54 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
         }}
         return true;
       }});
-      document.getElementById("summary-line").textContent = `当前显示 ${{filtered.length}} / ${{skills.length}} 项`;
+
+      document.getElementById("summary-line").textContent = `显示 ${{filtered.length}} / ${{skills.length}} 个 Skill`;
       const grid = document.getElementById("grid");
       if (!filtered.length) {{
-        grid.innerHTML = `<div class="empty">暂无匹配的 Skill。可以运行 <code>skill-lab import-url &lt;url&gt;</code> 或 <code>skill-lab demo</code> 快速体验。</div>`;
+        grid.innerHTML = `<div class="empty">
+          <div style="font-size:15px;font-weight:600;color:var(--text);margin-bottom:6px">暂无匹配的 Skill</div>
+          <div>可以直接在 Agent 对话框粘贴 GitHub Skill 链接让它收录，或运行 <code>python run.py demo</code> 快速体验。</div>
+        </div>`;
         return;
       }}
+
       grid.innerHTML = filtered.map(s => {{
+        const grp = groupOf(s.category);
         const riskCls = "b-" + (s.risk_level || "low");
-        const score = s.overall_rating != null ? `★ ${{s.overall_rating}}/5` : "未评分";
-        const useWhen = ((s.applicability || {{}}).use_when || []).slice(0, 2).join("；");
-        const caveats = (s.caveats || []).map(c => `<div class="caveat">⚠ ${{esc(c)}}</div>`).join("");
-        const sup = s.superseded_by ? `<div class="caveat">↳ 已被 <b>${{esc(s.superseded_by)}}</b> 替代</div>` : "";
-        const actCmd = `skill-lab activate ${{s.id}}`;
-        const depCmd = `skill-lab deploy ${{s.id}} --to global-agents`;
+        const score = s.overall_rating != null ? `★ ${{s.overall_rating}}` : "未评分";
+        const useWhen = ((s.applicability || {{}}).use_when || []).slice(0, 2);
+        const caveats = (s.caveats || []).map(c => `<div class="caveat">⚠️ ${{esc(c)}}</div>`).join("");
+        const sup = s.superseded_by ? `<div class="sup-note">↳ 已淘汰，建议改用 <b>${{esc(s.superseded_by)}}</b></div>` : "";
+        const actCmd = `python run.py activate ${{s.id}}`;
+        const depCmd = `python run.py deploy ${{s.id}} --to global-agents`;
         return `<div class="card">
           <div class="card-head">
             <div class="title">${{esc(s.id)}}</div>
             <div class="badges">
-              <span class="badge b-accent">${{esc(s.status)}}</span>
-              <span class="badge b-purple">${{esc(s.eval_level || "L0")}}</span>
-              <span class="badge ${{riskCls}}">risk: ${{esc(s.risk_level || "low")}}</span>
+              <span class="badge b-accent">${{esc(STATUS_LABELS[s.status] || s.status)}}</span>
+              <span class="badge ${{riskCls}}">${{esc(s.risk_level || "low")}}</span>
             </div>
           </div>
           <div class="badges">
-            <span class="badge">${{esc(s.category || "other/uncategorized")}}</span>
+            <span class="badge g-${{grp}}">${{esc(s.category || "other/uncategorized")}}</span>
+            <span class="badge b-purple">${{esc(EVAL_LABELS[s.eval_level] || s.eval_level || "L0")}}</span>
             <span class="badge">${{score}}</span>
-            <span class="badge">variant: ${{esc(s.active_variant || "upstream")}}</span>
+            ${{s.active_variant === "custom" ? '<span class="badge b-accent">自改 custom</span>' : ''}}
             ${{s.upstream_updated ? '<span class="badge b-medium">上游有更新</span>' : ''}}
           </div>
           <div class="summary">${{esc(s.summary || s.description || "暂无简介")}}</div>
-          ${{useWhen ? `<div class="meta-row">适用：${{esc(useWhen)}}</div>` : ""}}
-          <div class="meta-row">
-            <span>常驻 ~${{s.metadata_tokens || 0}} tok</span>
-            <span>全包 ~${{s.total_bundle_tokens || 0}} tok</span>
-            <span>平台: ${{esc(s.os_compat || "cross_platform")}}</span>
-            <span>License: ${{esc(s.license || "Unknown")}}</span>
+          ${{useWhen.length ? `<div class="chips">${{useWhen.map(u => `<span class="chip">✓ ${{esc(u)}}</span>`).join("")}}</div>` : ""}}
+          <div class="meta-strip">
+            <span>常驻 <b>~${{s.metadata_tokens || 0}}</b> tok</span>
+            <span>全包 <b>~${{s.total_bundle_tokens || 0}}</b> tok</span>
+            <span>平台 <b>${{esc(s.os_compat || "cross_platform")}}</b></span>
+            <span>协议 <b>${{esc(s.license || "Unknown")}}</b></span>
           </div>
           ${{caveats}}${{sup}}
           <div class="cmd-bar">
-            <button onclick="copyCmd(this, '${{esc(actCmd)}}')">复制试用命令</button>
-            <button onclick="copyCmd(this, '${{esc(depCmd)}}')">复制分发命令</button>
+            <button class="btn btn-primary" onclick="openDetail('${{esc(s.id)}}')">查看详情</button>
+            <button class="btn" onclick="copyCmd('${{esc(actCmd)}}')">复制试用</button>
+            <button class="btn" onclick="copyCmd('${{esc(depCmd)}}')">复制分发</button>
           </div>
         </div>`;
       }}).join("");
@@ -824,17 +1188,25 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
     function renderComparisons() {{
       const el = document.getElementById("comparisons-section");
       if (!comparisons.length) {{ el.innerHTML = ""; return; }}
-      el.innerHTML = `<div class="section-title">同类横向对比报告（comparisons/）</div><div class="comp-list">` +
-        comparisons.map(c => `<div class="comp-item"><b>${{esc(c.slug)}}</b> · ${{esc(c.file)}}</div>`).join("") +
+      el.innerHTML = `<div class="section-title">⚖️ 同类横向对比与择优报告（comparisons/）</div><div class="comp-list">` +
+        comparisons.map(c => `<div class="comp-item"><b>${{esc(c.title || c.slug)}}</b><div class="path">${{esc(c.file)}}</div></div>`).join("") +
         `</div>`;
     }}
+
+    try {{
+      const saved = localStorage.getItem("skill-lab-theme");
+      if (saved === "dark" || saved === "light") applyTheme(saved);
+    }} catch (e) {{}}
+
     renderStats();
+    renderTabs();
     render();
     renderComparisons();
-    ["q", "groupFilter", "statusFilter", "riskFilter"].forEach(id => {{
-      document.getElementById(id).addEventListener("input", render);
-      document.getElementById(id).addEventListener("change", render);
+    ["q", "statusFilter", "riskFilter", "evalFilter"].forEach(id => {{
+      document.getElementById(id).addEventListener("input", () => {{ quickFilter = ""; render(); }});
+      document.getElementById(id).addEventListener("change", () => {{ quickFilter = ""; render(); }});
     }});
+    document.addEventListener("keydown", e => {{ if (e.key === "Escape") closeModal(); }});
   </script>
 </body>
 </html>
