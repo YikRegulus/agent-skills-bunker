@@ -50,6 +50,8 @@ from .services.library_service import (
     backup_vault,
     check_updates,
     create_new_skill,
+    delete_skill,
+    empty_trash,
     export_catalog_brief,
     get_skill_detail,
     import_git,
@@ -60,8 +62,10 @@ from .services.library_service import (
     ingest_skills,
     list_skills,
     prune_rejected,
+    restore_from_trash,
     review_risk,
     scan_git,
+    trash_list,
     update_meta,
     update_upstream,
     wish_add,
@@ -71,6 +75,9 @@ from .services.library_service import (
 )
 from .services.profile_service import (
     check_profile,
+    create_profile,
+    delete_profile,
+    edit_profile,
     export_curated,
     list_profiles,
     pack_export,
@@ -277,8 +284,27 @@ def _build_parser() -> argparse.ArgumentParser:
     p_me.add_argument("--notes", default=None)
     p_me.add_argument("--variant", dest="active_variant", choices=("upstream", "custom"), default=None)
 
-    p_cb = sub.add_parser("catalog-brief", parents=[common], help="Compact LLM-ready digest of all vault skills")
+    p_cb = sub.add_parser("catalog-brief", parents=[common], help="Compact LLM-ready digest of vault skills")
     p_cb.add_argument("--include-rejected", action="store_true")
+    p_cb.add_argument("--category", "-c", default=None, help="Filter by category prefix (e.g. work or life/*)")
+    p_cb.add_argument("--status", default=None, help="Comma-separated statuses (e.g. adopted,customized)")
+    p_cb.add_argument("--pinned-only", action="store_true")
+    p_cb.add_argument("--compact", action="store_true", help="Ultra-compact output for 150+ skill vaults")
+
+    # delete / trash (conservative soft-delete & recovery)
+    p_del = sub.add_parser("delete", parents=[common], help="Conservatively soft-delete a skill into vault/.trash/ (dry-run by default)")
+    p_del.add_argument("skill_id")
+    p_del.add_argument("--confirm", dest="confirm_name", default=None, help="Must match exact skill_id to execute")
+    p_del.add_argument("--force-unlock", action="store_true", help="Override pinned/custom/deployed protection locks")
+    p_del.add_argument("--purge", action="store_true", help="Permanently delete instead of moving to vault/.trash/")
+
+    p_tr = sub.add_parser("trash", parents=[common], help="List, restore, or empty soft-deleted items in vault/.trash/")
+    tr_sub = p_tr.add_subparsers(dest="tr_cmd", required=True)
+    tr_sub.add_parser("list", parents=[common], help="List recoverable items in vault/.trash/")
+    p_trr = tr_sub.add_parser("restore", parents=[common], help="Restore a soft-deleted item by trash_id")
+    p_trr.add_argument("trash_id")
+    p_tre = tr_sub.add_parser("empty", parents=[common], help="Permanently empty vault/.trash/ (dry-run by default)")
+    p_tre.add_argument("--confirm", dest="confirm_token", default=None, help="Must be exact string EMPTY-TRASH")
 
     # compare / comparisons / supersede / recommend
     p_cmp = sub.add_parser("compare", parents=[common], help="Compare 2+ skills side-by-side and optionally save report")
@@ -296,6 +322,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_rec = sub.add_parser("recommend", parents=[common], help="Recommend skills from private vault for a scenario")
     p_rec.add_argument("query", help="Requirement or scenario description")
+    p_rec.add_argument("--alt-query", default=None, help="Optional translated keywords in the other language for fair bilingual matching")
     p_rec.add_argument("--top", type=int, default=5)
     p_rec.add_argument("--stage", default=None)
     p_rec.add_argument("--stack", default=None)
@@ -325,9 +352,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_mm = sub.add_parser("mark-merged", parents=[common], help="Advance base/ to latest upstream/ after merging")
     p_mm.add_argument("skill_id")
 
-    p_rc = sub.add_parser("reset-custom", parents=[common], help="Remove custom/ and base/ and revert to upstream/")
+    p_rc = sub.add_parser("reset-custom", parents=[common], help="Conservatively move custom/ and base/ to vault/.trash/ and revert to upstream/")
     p_rc.add_argument("skill_id")
-    p_rc.add_argument("--confirm", action="store_true")
+    p_rc.add_argument("--confirm", dest="confirm_name", default=None, help="Must match exact skill_id to execute (omit to preview)")
 
     # collisions / budget / reindex / dashboard / doctor
     p_col = sub.add_parser("collisions", parents=[common], help="Check trigger description overlaps across skills")
@@ -343,11 +370,35 @@ def _build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--fix", action="store_true")
 
     # profile / export-curated / pack
-    p_prof = sub.add_parser("profile", parents=[common], help="Inspect hybrid skill Profiles")
+    p_prof = sub.add_parser("profile", parents=[common], help="Manage and inspect hybrid skill Profiles")
     prof_sub = p_prof.add_subparsers(dest="prof_cmd", required=True)
     prof_sub.add_parser("list", parents=[common], help="List configured profiles")
     p_pchk = prof_sub.add_parser("check", parents=[common], help="Run security, token, collision, and CLI check on a profile")
     p_pchk.add_argument("name")
+    p_pcr = prof_sub.add_parser("create", parents=[common], help="Create a new hybrid Profile")
+    p_pcr.add_argument("name")
+    p_pcr.add_argument("--description", default="")
+    p_pcr.add_argument("--include", default=None, help="Comma-separated explicit skill IDs")
+    p_pcr.add_argument("--exclude", default=None, help="Comma-separated excluded skill IDs")
+    p_pcr.add_argument("--statuses", default=None, help="Comma-separated matched statuses")
+    p_pcr.add_argument("--categories", default=None, help="Comma-separated category prefixes (e.g. work/*,agent/*)")
+    p_pcr.add_argument("--tags", default=None, help="Comma-separated matched tags")
+    p_pcr.add_argument("--variant", dest="variant_preference", choices=("custom_first", "upstream"), default="custom_first")
+    p_pcr.add_argument("--overwrite", action="store_true")
+    p_ped = prof_sub.add_parser("edit", parents=[common], help="Edit an existing Profile")
+    p_ped.add_argument("name")
+    p_ped.add_argument("--description", default=None)
+    p_ped.add_argument("--add", dest="add_skills", default=None, help="Comma-separated skill IDs to add to include")
+    p_ped.add_argument("--remove", dest="remove_skills", default=None, help="Comma-separated skill IDs to remove from include")
+    p_ped.add_argument("--exclude", dest="exclude_skills", default=None, help="Comma-separated skill IDs to exclude")
+    p_ped.add_argument("--statuses", default=None)
+    p_ped.add_argument("--categories", default=None)
+    p_ped.add_argument("--tags", default=None)
+    p_ped.add_argument("--variant", dest="variant_preference", choices=("custom_first", "upstream"), default=None)
+    p_pdel = prof_sub.add_parser("delete", parents=[common], help="Conservatively delete a Profile (snapshots to vault/.trash/)")
+    p_pdel.add_argument("name")
+    p_pdel.add_argument("--confirm", dest="confirm_name", default=None, help="Must match exact profile name")
+    p_pdel.add_argument("--force-builtin", action="store_true")
 
     p_ec = sub.add_parser("export-curated", parents=[common], help="Export flattened curated folder + ATTRIBUTIONS.md")
     p_ec.add_argument("--profile", default="curated-all")
@@ -393,9 +444,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_dp.add_argument("--local-only", action="store_true")
     p_dp.add_argument("--allow-high-risk", action="store_true")
 
-    p_ud = sub.add_parser("undeploy", parents=[common], help="Remove a deployed skill and clean .git/info/exclude")
+    p_ud = sub.add_parser("undeploy", parents=[common], help="Conservatively remove a managed deployed skill (refuses drifted copies unless --force)")
     p_ud.add_argument("skill_id")
     p_ud.add_argument("--from", dest="target_alias", required=True)
+    p_ud.add_argument("--force", action="store_true", help="Proceed even if external copy was manually modified (moves copy to vault/.trash/)")
 
     sub.add_parser("deploy-status", parents=[common], help="Check synced/outdated/drifted/missing deployments")
 
@@ -411,7 +463,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pb = sub.add_parser("pull-back", parents=[common], help="Preview or backport target project edits into custom/")
     p_pb.add_argument("skill_id")
     p_pb.add_argument("--from", dest="target_alias", required=True)
+    p_pb.add_argument("--path", dest="exact_path", default=None, help="Explicit deployed folder path when multiple paths drifted differently")
     p_pb.add_argument("--apply", action="store_true", help="Apply backport into custom/")
+    p_pb.add_argument("--sync-siblings", action="store_true", help="After --apply, also align sibling paths in the same target group")
 
     # llm (optional standalone BYOK / Ollama configuration)
     p_llm = sub.add_parser("llm", parents=[common], help="Configure optional standalone LLM (OpenAI/DeepSeek/Qwen/Gemini/Ollama)")
@@ -720,11 +774,54 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
         return (res, f"Updated metadata for `{res['id']}` (status={res['status']}, eval_level={res['eval_level']}, category={res['category']})")
 
     if cmd == "catalog-brief":
-        res = export_catalog_brief(ws, include_rejected=args.include_rejected)
-        lines = [f"Catalog brief: {res['skill_count']} skill(s), {len(res['rejected_pitfalls'])} rejected pitfall(s)."]
+        res = export_catalog_brief(
+            ws,
+            include_rejected=args.include_rejected,
+            category_prefix=args.category,
+            statuses=_split_csv(args.status),
+            pinned_only=args.pinned_only,
+            compact=args.compact,
+        )
+        lines = [
+            f"Catalog brief: {res['skill_count']} skill(s) (~{res['estimated_tokens']} tok), {len(res['rejected_pitfalls'])} rejected pitfall(s). Groups: {res['category_counts']}"
+        ]
         for s in res["skills"]:
-            lines.append(f"  - [{s['eval_level']}|{s['status']}] {s['id']} ({s['category']}): {s['summary']}")
+            lines.append(f"  - [{s['eval_level']}|{s['status']}|{s.get('language', 'en')}] {s['id']} ({s['category']}): {s['summary']}")
         return (res, "\n".join(lines))
+
+    if cmd == "delete":
+        res = delete_skill(
+            ws,
+            args.skill_id,
+            confirm_name=args.confirm_name,
+            force_unlock=args.force_unlock,
+            purge=args.purge,
+        )
+        if res.get("dry_run"):
+            imp = res["impact"]
+            lines = [
+                f"[PREVIEW ONLY] Skill `{res['skill_id']}` ({imp['size_bytes']} bytes, pinned={imp['pinned']}, custom={imp['has_custom']}, deployed={imp['deployed_targets'] or 'none'})",
+            ]
+            for b in res["blockers"]:
+                lines.append(f"  LOCK: {b}")
+            lines.append(res["hint"])
+            return (res, "\n".join(lines))
+        return (res, f"Deleted `{res['skill_id']}`. {res['restore_hint']}")
+
+    if cmd == "trash":
+        if args.tr_cmd == "list":
+            res = trash_list(ws)
+            lines = [f"Trash (`{res['trash_dir']}`): {res['count']} item(s), {res['total_bytes']} bytes"]
+            for e in res["entries"]:
+                lines.append(f"  - {e['trash_id']} [{e['action']}] {e['skill_id']} ({e['size_bytes']} bytes, {e['created_at']})")
+            return (res, "\n".join(lines))
+        if args.tr_cmd == "restore":
+            res = restore_from_trash(ws, args.trash_id)
+            return (res, f"Restored `{res['trash_id']}` -> {res['restored_to']}")
+        res = empty_trash(ws, confirm_token=args.confirm_token)
+        if res.get("dry_run"):
+            return (res, f"[PREVIEW ONLY] Trash has {res['count']} item(s) ({res['total_bytes']} bytes). {res['hint']}")
+        return (res, f"Permanently emptied {res['removed_count']} item(s) ({res['freed_bytes']} bytes) from vault/.trash/.")
 
     if cmd == "compare":
         res = compare_skills(ws, args.skill_ids, save_slug=args.save_slug, title=args.title)
@@ -750,6 +847,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
         res = recommend_for_scenario(
             ws,
             args.query,
+            alt_query=args.alt_query,
             top_n=args.top,
             stage=args.stage,
             stack=args.stack,
@@ -820,8 +918,10 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
         return (res, f"Advanced base/ to latest upstream/ for `{res['id']}` (upstream_updated=False).")
 
     if cmd == "reset-custom":
-        res = reset_custom(ws, args.skill_id, confirm=args.confirm)
-        return (res, f"Reset `{res['id']}` back to upstream/.")
+        res = reset_custom(ws, args.skill_id, confirm_name=args.confirm_name)
+        if res.get("dry_run"):
+            return (res, f"[PREVIEW ONLY] {res['hint']}")
+        return (res, f"Reset `{res['id']}` back to upstream/ (backed up in trash: {', '.join(res.get('trashed') or [])}).")
 
     if cmd == "collisions":
         lab_cfg = read_json(ws.lab_config, default_lab_config()) or default_lab_config()
@@ -878,6 +978,39 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
             items = list_profiles(ws)
             lines = [f"  - {p['name']} ({p['skill_count']} skills): {p['description']}" for p in items]
             return ({"profiles": items}, "\n".join(lines) or "No profiles configured.")
+        if args.prof_cmd == "create":
+            res = create_profile(
+                ws,
+                args.name,
+                description=args.description,
+                include=_split_csv(args.include),
+                exclude=_split_csv(args.exclude),
+                statuses=_split_csv(args.statuses),
+                categories=_split_csv(args.categories),
+                tags=_split_csv(args.tags),
+                variant_preference=args.variant_preference,
+                overwrite=args.overwrite,
+            )
+            return (res, f"Created profile `{res['name']}` ({res['resolved_skill_count']} resolved skills).")
+        if args.prof_cmd == "edit":
+            res = edit_profile(
+                ws,
+                args.name,
+                description=args.description,
+                add_skills=_split_csv(args.add_skills),
+                remove_skills=_split_csv(args.remove_skills),
+                exclude_skills=_split_csv(args.exclude_skills),
+                statuses=_split_csv(args.statuses),
+                categories=_split_csv(args.categories),
+                tags=_split_csv(args.tags),
+                variant_preference=args.variant_preference,
+            )
+            return (res, f"Updated profile `{res['name']}` ({res['resolved_skill_count']} resolved skills).")
+        if args.prof_cmd == "delete":
+            res = delete_profile(ws, args.name, confirm_name=args.confirm_name, force_builtin=args.force_builtin)
+            if res.get("dry_run"):
+                return (res, f"[PREVIEW ONLY] {res['hint']}")
+            return (res, f"Deleted profile `{res['name']}` (snapshot saved in trash: {res['backup_trash_id']}).")
         res = check_profile(ws, args.name)
         lines = [
             f"Profile `{res['profile']}` ({res['skill_count']} skills): ~{res['budget']['total_metadata_tokens']} always-on tok | {len(res['collisions'])} collision(s) | {len(res['high_risk_unreviewed'])} high-risk",
@@ -921,6 +1054,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
         lines = [f"Deployed `{res['skill_id']}` ({res['variant']}) -> `{res['target_alias']}` ({res['deployed_count']} path(s), local_only={res['local_only']})"]
         for w in res["warnings"]:
             lines.append(f"  WARNING: {w}")
+        if res.get("next_step_hint"):
+            lines.append(res["next_step_hint"])
         return (res, "\n".join(lines))
 
     if cmd == "deploy-profile":
@@ -932,11 +1067,21 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
             local_only=args.local_only,
             allow_high_risk=args.allow_high_risk,
         )
-        return (res, f"Deployed profile `{res['profile']}` ({res['deployed_skills']} skills) -> `{res['target_alias']}`")
+        hint = (
+            res["results"][0].get("next_step_hint", "")
+            if res.get("results")
+            else ""
+        )
+        txt = f"Deployed profile `{res['profile']}` ({res['deployed_skills']} skills) -> `{res['target_alias']}`"
+        if hint:
+            txt += f"\n{hint}"
+        return (res, txt)
 
     if cmd == "undeploy":
-        res = undeploy_skill(ws, args.skill_id, args.target_alias)
-        return (res, f"Undeployed `{res['skill_id']}` from `{res['target_alias']}` ({len(res['removed_paths'])} path(s) removed, {res['git_exclude_cleaned']} exclude entry cleaned).")
+        res = undeploy_skill(ws, args.skill_id, args.target_alias, force=args.force)
+        extra = f" (also cleaned overlapping ledger: {', '.join(res['also_cleaned_aliases'])})" if res.get("also_cleaned_aliases") else ""
+        trash_note = f" | moved copy to trash: {', '.join(res['trashed'])}" if res.get("trashed") else ""
+        return (res, f"Undeployed `{res['skill_id']}` from `{res['target_alias']}` ({len(res['removed_paths'])} path(s) removed, {res['git_exclude_cleaned']} exclude entry cleaned){extra}{trash_note}.")
 
     if cmd == "deploy-status":
         res = check_deployments(ws)
@@ -955,7 +1100,11 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
         res = list_installed(ws, target_alias=args.target_alias)
         lines = []
         for grp in res["targets"]:
-            lines.append(f"Target `{grp['target_alias']}` ({grp['skill_count']} skill(s), ~{grp['total_metadata_tokens']} always-on tok):")
+            unm = grp.get("unmanaged_count", 0)
+            unm_note = f" + {unm} unmanaged" if unm else ""
+            lines.append(
+                f"Target `{grp['target_alias']}` ({grp['skill_count']} managed{unm_note}, ~{grp['actual_total_metadata_tokens']} actual always-on tok):"
+            )
             for s in grp["skills"]:
                 flags = []
                 if s["local_only"]:
@@ -964,6 +1113,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
                     flags.append("trial")
                 flag_s = f" [{','.join(flags)}]" if flags else ""
                 lines.append(f"  - [{s['state'].upper():8s}] {s['skill_id']} (~{s['metadata_tokens']} tok){flag_s} — {s['summary']}")
+            for u in grp.get("unmanaged_skills") or []:
+                lines.append(f"  - [UNMANAGED] {u['name']} (~{u['metadata_tokens']} tok) — {u['hint']}")
         return (res, "\n".join(lines) or "No skills currently installed on external targets.")
 
     if cmd == "sync":
@@ -974,14 +1125,22 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
         return (res, "\n".join(lines))
 
     if cmd == "pull-back":
-        res = pull_back(ws, args.skill_id, args.target_alias, apply=args.apply)
+        res = pull_back(
+            ws,
+            args.skill_id,
+            args.target_alias,
+            apply=args.apply,
+            exact_path=args.exact_path,
+            sync_siblings=args.sync_siblings,
+        )
         if not res["applied"]:
             diff_b = res["diff"]
             if not diff_b["has_changes"]:
                 return (res, f"No differences between lab and `{args.target_alias}` for `{args.skill_id}`.")
             diff_txt = "\n".join(fd["diff"] or f"[{fd['status']}] {fd['file']}" for fd in diff_b["files"])
-            return (res, f"Preview pull-back `{args.skill_id}` from `{args.target_alias}` (pass --apply to commit into custom/):\n{diff_txt}")
-        return (res, f"Backported edits for `{res['skill_id']}` from `{args.target_alias}` into custom/ (risk={res['risk_level']}).")
+            return (res, f"Preview pull-back `{args.skill_id}` from `{args.target_alias}` ({res['target_path']}) (pass --apply to commit into custom/):\n{diff_txt}")
+        sib_note = f" | synced {len(res.get('synced_siblings') or [])} sibling path(s)" if res.get("synced_siblings") else ""
+        return (res, f"Backported edits for `{res['skill_id']}` from `{args.target_alias}` ({res['target_path']}) into custom/ (risk={res['risk_level']}){sib_note}.")
 
     if cmd == "llm":
         if args.llm_cmd == "show":

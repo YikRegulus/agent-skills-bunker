@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
+import shutil
 from typing import Any
+import uuid
 
 from ..analyzer import compute_budget, detect_collisions
 from ..auditor import check_local_cli_availability
 from ..fs_utils import atomic_write_json, atomic_write_text, copy_directory, read_json, remove_mount
-from ..models import DuplicateSkillError, SkillLabError, category_matches, now_iso
+from ..models import DuplicateSkillError, SkillLabError, category_matches, now_iso, slugify
 from ..paths import WorkspacePaths
 from ..templates import default_lab_config, default_profiles_config
 from .activate_service import enforce_security_gate
@@ -16,9 +19,217 @@ from .index_service import load_all_metas
 from .library_service import import_git, import_local, import_npx, import_url, update_meta
 
 
+BUILTIN_PROFILES = frozenset({"curated-all", "life-assistant", "work-essentials", "engineering-core"})
+
+
 def load_profiles(ws: WorkspacePaths) -> dict[str, Any]:
     data = read_json(ws.profiles_config, default_profiles_config()) or default_profiles_config()
     return dict(data.get("profiles") or {})
+
+
+def _save_profiles(ws: WorkspacePaths, profiles: dict[str, Any]) -> None:
+    atomic_write_json(ws.profiles_config, {"profiles": profiles})
+
+
+def _snapshot_profiles_to_trash(ws: WorkspacePaths, profile_name: str) -> str | None:
+    if not ws.profiles_config.is_file():
+        return None
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    trash_id = f"profile-delete-{slugify(profile_name)}-{stamp}-{uuid.uuid4().hex[:6]}"
+    entry_dir = ws.trash_dir / trash_id
+    payload_dir = entry_dir / "payload"
+    payload_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ws.profiles_config, payload_dir / "profiles.json")
+    manifest = {
+        "trash_id": trash_id,
+        "action": "profile-delete",
+        "skill_id": profile_name,
+        "original_path": str(ws.profiles_config.resolve()),
+        "is_file": True,
+        "file_name": "profiles.json",
+        "was_link_mount": False,
+        "link_target": "",
+        "size_bytes": ws.profiles_config.stat().st_size,
+        "created_at": now_iso(),
+        "metadata": {"deleted_profile": profile_name},
+    }
+    atomic_write_json(entry_dir / "manifest.json", manifest)
+    return trash_id
+
+
+def create_profile(
+    ws: WorkspacePaths,
+    name: str,
+    *,
+    description: str = "",
+    include: list[str] | None = None,
+    exclude: list[str] | None = None,
+    statuses: list[str] | None = None,
+    categories: list[str] | None = None,
+    tags: list[str] | None = None,
+    variant_preference: str = "custom_first",
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Create a new hybrid Profile in config/profiles.json with skill ID validation."""
+    slug = slugify(name)
+    if not slug:
+        raise SkillLabError(f"Invalid profile name: `{name}`.")
+    if variant_preference not in ("custom_first", "upstream"):
+        raise SkillLabError("variant_preference must be `custom_first` or `upstream`.")
+
+    profiles = load_profiles(ws)
+    if slug in profiles and not overwrite:
+        raise SkillLabError(f"Profile `{slug}` already exists. Use `profile edit {slug}` to modify it.")
+
+    all_ids = {m["id"] for m in load_all_metas(ws)}
+    clean_include = [s.strip() for s in (include or []) if s.strip()]
+    missing_inc = [s for s in clean_include if s not in all_ids]
+    if missing_inc:
+        raise SkillLabError(f"Profile include references unknown skill(s): {', '.join(missing_inc)}")
+
+    clean_exclude = [s.strip() for s in (exclude or []) if s.strip()]
+    clean_statuses = [s.strip() for s in (statuses or []) if s.strip()]
+    clean_categories = [c.strip() for c in (categories or []) if c.strip()]
+    clean_tags = [t.strip().lower() for t in (tags or []) if t.strip()]
+
+    profiles[slug] = {
+        "description": description.strip() or f"Custom profile: {slug}",
+        "variant_preference": variant_preference,
+        "include": sorted(dict.fromkeys(clean_include)),
+        "exclude": sorted(dict.fromkeys(clean_exclude)),
+        "match": {
+            "statuses": clean_statuses,
+            "categories": clean_categories,
+            "tags": clean_tags,
+        },
+    }
+    _save_profiles(ws, profiles)
+    resolved = resolve_profile(ws, slug)
+    return {
+        "name": slug,
+        "created": True,
+        "config": profiles[slug],
+        "resolved_skill_count": len(resolved["skills"]),
+        "resolved_skill_ids": [s["id"] for s in resolved["skills"]],
+    }
+
+
+def edit_profile(
+    ws: WorkspacePaths,
+    name: str,
+    *,
+    description: str | None = None,
+    add_skills: list[str] | None = None,
+    remove_skills: list[str] | None = None,
+    exclude_skills: list[str] | None = None,
+    statuses: list[str] | None = None,
+    categories: list[str] | None = None,
+    tags: list[str] | None = None,
+    variant_preference: str | None = None,
+) -> dict[str, Any]:
+    """Update an existing Profile's description, explicit include/exclude lists, or match rules."""
+    profiles = load_profiles(ws)
+    if name not in profiles:
+        raise SkillLabError(f"Profile not found: `{name}`. Available: {', '.join(sorted(profiles.keys()))}")
+
+    cfg = dict(profiles[name])
+    all_ids = {m["id"] for m in load_all_metas(ws)}
+
+    if description is not None:
+        cfg["description"] = description.strip()
+    if variant_preference is not None:
+        if variant_preference not in ("custom_first", "upstream"):
+            raise SkillLabError("variant_preference must be `custom_first` or `upstream`.")
+        cfg["variant_preference"] = variant_preference
+
+    inc = list(cfg.get("include") or [])
+    exc = list(cfg.get("exclude") or [])
+    if add_skills:
+        clean_add = [s.strip() for s in add_skills if s.strip()]
+        missing = [s for s in clean_add if s not in all_ids]
+        if missing:
+            raise SkillLabError(f"Unknown skill(s) in --add: {', '.join(missing)}")
+        for s in clean_add:
+            if s not in inc:
+                inc.append(s)
+            exc = [x for x in exc if x != s]
+    if remove_skills:
+        rem_set = {s.strip() for s in remove_skills if s.strip()}
+        inc = [s for s in inc if s not in rem_set]
+    if exclude_skills is not None:
+        exc = sorted({s.strip() for s in exclude_skills if s.strip()})
+        inc = [s for s in inc if s not in set(exc)]
+
+    cfg["include"] = inc
+    cfg["exclude"] = exc
+
+    match_cfg = dict(cfg.get("match") or {"statuses": [], "categories": [], "tags": []})
+    if statuses is not None:
+        match_cfg["statuses"] = [s.strip() for s in statuses if s.strip()]
+    if categories is not None:
+        match_cfg["categories"] = [c.strip() for c in categories if c.strip()]
+    if tags is not None:
+        match_cfg["tags"] = [t.strip().lower() for t in tags if t.strip()]
+    cfg["match"] = match_cfg
+
+    profiles[name] = cfg
+    _save_profiles(ws, profiles)
+    resolved = resolve_profile(ws, name)
+    return {
+        "name": name,
+        "updated": True,
+        "config": cfg,
+        "resolved_skill_count": len(resolved["skills"]),
+        "resolved_skill_ids": [s["id"] for s in resolved["skills"]],
+    }
+
+
+def delete_profile(
+    ws: WorkspacePaths,
+    name: str,
+    *,
+    confirm_name: str | None = None,
+    force_builtin: bool = False,
+) -> dict[str, Any]:
+    """Conservatively delete a Profile: dry-run preview, exact name confirm, builtin lock, and .trash/ snapshot backup."""
+    profiles = load_profiles(ws)
+    if name not in profiles:
+        raise SkillLabError(f"Profile not found: `{name}`.")
+
+    is_builtin = name in BUILTIN_PROFILES
+    resolved = resolve_profile(ws, name)
+
+    if confirm_name is None:
+        return {
+            "dry_run": True,
+            "deleted": False,
+            "name": name,
+            "is_builtin": is_builtin,
+            "resolved_skill_count": len(resolved["skills"]),
+            "requires_exact_confirm": name,
+            "hint": (
+                f"仅预览未删除。确认删除 Profile `{name}`（会先备份 profiles.json 到 vault/.trash/），请传入 `--confirm {name}`。"
+            ),
+        }
+
+    if confirm_name != name:
+        raise SkillLabError(
+            f"确认名称不匹配：需要精确输入 Profile 名称 `{name}`，实际收到 `{confirm_name}`。未删除。"
+        )
+    if is_builtin and not force_builtin:
+        raise SkillLabError(
+            f"`{name}` 是内置预设 Profile，默认受保护防误删。如确实要移除请加 `--force-builtin`。"
+        )
+
+    backup_trash_id = _snapshot_profiles_to_trash(ws, name)
+    profiles.pop(name, None)
+    _save_profiles(ws, profiles)
+    return {
+        "dry_run": False,
+        "deleted": True,
+        "name": name,
+        "backup_trash_id": backup_trash_id,
+    }
 
 
 def list_profiles(ws: WorkspacePaths) -> list[dict[str, Any]]:

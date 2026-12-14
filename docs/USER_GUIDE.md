@@ -273,7 +273,8 @@ skill-lab installed --to global-all
 # 【强烈推荐】无痕分发到公司/团队项目（写入 .git/info/exclude，绝不污染团队 git status！）
 skill-lab deploy weekly-report-pro --to my-work-app --local-only
 
-# 整包部署一个 Profile（如生活助手包 / 职场核心包）
+# 整包管理与部署一个 Profile（如生活助手包 / 职场核心包 / 项目专属包）
+skill-lab profile create proj-my-app --description "我的新项目核心包" --include weekly-report-pro
 skill-lab profile check work-essentials
 skill-lab deploy-profile work-essentials --to global-agents
 
@@ -286,13 +287,19 @@ skill-lab pull-back weekly-report-pro --from my-work-app --apply  # 确认回流
 skill-lab undeploy weekly-report-pro --from my-work-app
 ```
 
-### 4. 日常维护、离线看板与零版权风险社区分享
+### 4. 保守回收站（防误删后悔药）、日常维护、离线看板与社区分享
 ```powershell
-skill-lab check-updates                  # 秒级检查全库 Git 上游有无新版
-skill-lab doctor --fix                   # 一致性自检（自动刷新手改文件哈希、安全扫描与悬空引用）
-skill-lab prune-rejected --dry-run       # 瘦身已淘汰 skill 的大文件，但保留去重指纹和避坑记忆
-skill-lab backup                         # 一键安全打包备份 vault/（自动剔除 llm.local.json 密钥，附换机恢复清单）
-skill-lab dashboard                      # 手动刷新看板（平时任何改动均已自动联动刷新 index/dashboard.html）
+# 保守软删除：先只读预览影响，再精确敲出 Skill ID 移入 vault/.trash/（绝不自动删外部已装副本）
+skill-lab delete some-junk-skill
+skill-lab delete some-junk-skill --confirm some-junk-skill
+skill-lab trash list                         # 查看回收站里的所有可恢复项
+skill-lab trash restore <trash-id>           # 一键无损还原（支持 delete / prune / reset-custom / undeploy）
+
+skill-lab check-updates                      # 秒级检查上游有无新版（无 Git 环境自动走 GitHub REST API）
+skill-lab doctor --fix                       # 一致性自检（自动刷新手改文件哈希、安全扫描与悬空引用）
+skill-lab prune-rejected --dry-run           # 预览瘦身已淘汰 skill 的大文件（移入回收站并保留去重指纹）
+skill-lab backup                             # 一键安全打包备份 vault/（自动剔除密钥与回收站，附换机恢复清单）
+skill-lab dashboard                          # 手动刷新看板（平时任何改动均已自动刷新，且弹窗内可直接阅读分析与横评全文）
 
 # 导出扁平目录 + ATTRIBUTIONS.md（可直接对接 runkids/skillshare 或 Skills-Manager）
 skill-lab export-curated --profile curated-all

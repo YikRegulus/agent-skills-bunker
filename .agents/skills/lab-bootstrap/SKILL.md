@@ -12,7 +12,8 @@ description: >-
 
 ## 步骤 1：静默检查 Python 3.11+（缺失则主动帮用户装好）
 1. 执行 `python --version`（或 `python3 --version`）。
-2. 若未安装或版本 < 3.11：用通俗人话说明需要 Python 3.12 驱动安全体检与看板，征求用户同意后直接调用系统包管理器安装：
+   - **Windows 特别防坑**：未装 Python 的 Windows 电脑常带微软商店假占位符 `WindowsApps\python.exe`（返回退出码 9009 或空输出或弹窗进商店）。必须确认输出明确包含 `Python 3.1[1-9]` 才算就绪！
+2. 若未安装、是假占位符或版本 < 3.11：用通俗人话说明需要 Python 3.12 驱动安全体检与看板，征求用户同意后直接调用系统包管理器安装：
    - Windows：`winget install -e --id Python.Python.3.12`
    - macOS：`brew install python@3.12`
    - Linux：`sudo apt-get update && sudo apt-get install -y python3`

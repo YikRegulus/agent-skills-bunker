@@ -5,20 +5,23 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..analyzer import compute_variant_metrics
 from ..fs_utils import (
     add_git_exclude,
+    assert_safe_child_dir,
     atomic_write_json,
     copy_directory,
     create_link_mount,
     hash_directory,
     is_link_mount,
+    move_to_trash,
     normalize_deploy_mode,
     read_json,
     remove_git_exclude,
-    remove_mount,
+    safe_remove_child,
 )
 from ..models import SkillLabError, now_iso
-from ..paths import WorkspacePaths
+from ..paths import WorkspacePaths, is_protected_meta_skill
 from .activate_service import enforce_security_gate
 from .customize_service import _diff_two_dirs, customize_skill
 from .index_service import rebuild_index
@@ -27,7 +30,9 @@ from .library_service import _load_meta_or_raise, _save_meta, inspect_variant_di
 from .profile_service import resolve_profile
 
 
-def _load_targets(ws: WorkspacePaths) -> dict[str, Any]:
+def _load_targets(ws: WorkspacePaths, *, auto_init: bool = True) -> dict[str, Any]:
+    if auto_init and not ws.targets_local.exists():
+        target_init(ws)
     data = read_json(ws.targets_local, {"targets": {}}) or {"targets": {}}
     return dict(data.get("targets") or {})
 
@@ -46,13 +51,13 @@ def _save_deployments(ws: WorkspacePaths, deployments: list[dict[str, Any]]) -> 
 
 
 def target_init(ws: WorkspacePaths) -> dict[str, Any]:
-    targets = _load_targets(ws)
+    targets = _load_targets(ws, auto_init=False)
     detected = detect_local_agent_targets()
     added: list[str] = []
     all_global_paths: list[str] = []
     for item in detected:
         alias = item["alias"]
-        if item["exists"] or item["parent_exists"] or alias == "global-agents":
+        if item["exists"] or item.get("has_real_config") or alias == "global-agents":
             if item["raw_path"] not in all_global_paths:
                 all_global_paths.append(item["raw_path"])
             if alias not in targets:
@@ -186,15 +191,26 @@ def deploy_skill(
 
     _save_deployments(ws, deployments)
     rebuild_index(ws)
+    scope = str(tcfg.get("scope", "project"))
+    if scope == "global":
+        next_step_hint = (
+            "💡 提示：已安装到全局目录。多数 AI 工具会缓存当前对话的 Skill 列表，若本窗口未自动触发，请「新开一个对话」或让 AI 先读取刚装好的 SKILL.md。"
+        )
+    else:
+        next_step_hint = (
+            f"💡 提示：已安装到项目目标 `{target_alias}`，请用 AI 工具打开对应项目文件夹（并新开对话）后即可触发使用。"
+        )
     return {
         "skill_id": skill_id,
         "target_alias": target_alias,
+        "scope": scope,
         "variant": chosen_variant,
         "local_only": local_only,
         "trial": trial,
         "deployed_count": len(deployed_entries),
         "entries": deployed_entries,
         "warnings": warnings,
+        "next_step_hint": next_step_hint,
     }
 
 
@@ -228,32 +244,87 @@ def deploy_profile(
     }
 
 
-def undeploy_skill(ws: WorkspacePaths, skill_id: str, target_alias: str) -> dict[str, Any]:
-    """Cleanly remove a deployed skill from target_alias and strip any managed .git/info/exclude entries."""
-    deployments = _load_deployments(ws)
-    targets = _load_targets(ws)
+def undeploy_skill(
+    ws: WorkspacePaths,
+    skill_id: str,
+    target_alias: str,
+    *,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Conservatively remove a managed deployed skill, refusing drifted edits unless --force and backing up copies to .trash/."""
+    if is_protected_meta_skill(skill_id):
+        raise SkillLabError(f"拒绝卸载内置保护元 Skill：`{skill_id}`。")
 
+    deployments = _load_deployments(ws)
     matched = [
         d for d in deployments if d.get("skill_id") == skill_id and d.get("target_alias") == target_alias
     ]
-    remaining = [
-        d for d in deployments if not (d.get("skill_id") == skill_id and d.get("target_alias") == target_alias)
-    ]
+    if not matched:
+        raise SkillLabError(
+            f"账本中未找到 `{skill_id}` 在 `{target_alias}` 的部署记录。"
+            "为严格防误删，undeploy 绝不会盲删未由 skill-lab 纳管的外部目录。"
+        )
 
+    # 1. Pre-flight check: verify path containment and guard against deleting user-drifted copies
+    drifted_paths: list[str] = []
+    for rec in matched:
+        dst = Path(rec["target_path"])
+        assert_safe_child_dir(dst, dst.parent)
+        if dst.exists() and not is_link_mount(dst):
+            variant = rec.get("variant", "upstream")
+            src = ws.skill_variant_dir(skill_id, variant)
+            cur_dst_hash = hash_directory(dst)
+            cur_src_hash = hash_directory(src) if src.exists() else ""
+            recorded_hash = rec.get("deployed_hash") or rec.get("source_hash")
+            if recorded_hash and cur_dst_hash != recorded_hash and cur_dst_hash != cur_src_hash:
+                drifted_paths.append(str(dst))
+
+    if drifted_paths and not force:
+        raise SkillLabError(
+            "检测到目标外部目录中的 Skill 副本已被手动修改（drifted），为防丢失改动已中止卸载：\n- "
+            + "\n- ".join(drifted_paths)
+            + f"\n请先运行 `pull-back {skill_id} --from {target_alias} --apply` 回流保存，或确认放弃后加 `--force`（移入回收站）。"
+        )
+
+    # 2. Remove managed paths conservatively (real copies -> vault/.trash/, links -> safe unlink only)
     removed_paths: list[str] = []
+    trashed_ids: list[str] = []
     exclude_cleaned = 0
+    removed_path_set: set[str] = set()
 
-    candidate_paths: set[Path] = {Path(d["target_path"]) for d in matched}
-    if target_alias in targets:
-        for raw_p in targets[target_alias].get("paths", []):
-            candidate_paths.add(Path(raw_p).expanduser().resolve() / skill_id)
-
-    for dst in sorted(candidate_paths):
+    for rec in matched:
+        dst = Path(rec["target_path"])
+        dst_key = str(dst.resolve()) if dst.exists() else str(dst)
         if dst.exists() or dst.is_symlink():
-            remove_mount(dst)
+            if is_link_mount(dst):
+                safe_remove_child(dst, dst.parent)
+            else:
+                t = move_to_trash(
+                    ws.trash_dir,
+                    dst,
+                    allowed_parent=dst.parent,
+                    action="undeploy",
+                    skill_id=skill_id,
+                    metadata={"target_alias": target_alias, "local_only": bool(rec.get("local_only", False))},
+                )
+                trashed_ids.append(t["trash_id"])
             removed_paths.append(str(dst))
+            removed_path_set.add(dst_key)
+            removed_path_set.add(str(dst))
         if remove_git_exclude(dst, skill_id):
             exclude_cleaned += 1
+
+    # 3. Clean matched records AND overlapping ledger entries pointing to the EXACT same already-removed physical path
+    remaining: list[dict[str, Any]] = []
+    also_cleaned_aliases: set[str] = set()
+    for d in deployments:
+        if d.get("skill_id") == skill_id and d.get("target_alias") == target_alias:
+            continue
+        if d.get("skill_id") == skill_id and str(d.get("target_path", "")) in removed_path_set:
+            if d.get("target_alias"):
+                also_cleaned_aliases.add(str(d["target_alias"]))
+            continue
+        remaining.append(d)
 
     _save_deployments(ws, remaining)
     rebuild_index(ws)
@@ -261,6 +332,8 @@ def undeploy_skill(ws: WorkspacePaths, skill_id: str, target_alias: str) -> dict
         "skill_id": skill_id,
         "target_alias": target_alias,
         "removed_paths": removed_paths,
+        "trashed": trashed_ids,
+        "also_cleaned_aliases": sorted(also_cleaned_aliases),
         "git_exclude_cleaned": exclude_cleaned,
     }
 
@@ -301,21 +374,32 @@ def check_deployments(ws: WorkspacePaths) -> dict[str, Any]:
 
 
 def list_installed(ws: WorkspacePaths, *, target_alias: str | None = None) -> dict[str, Any]:
-    """Reverse-lookup what skills are currently installed on each target (or a specific target) with token budget."""
+    """Reverse-lookup BOTH managed deployments AND unmanaged wild skills on disk per target with token totals."""
     report = check_deployments(ws)
+    targets_cfg = _load_targets(ws)
+
     by_target: dict[str, list[dict[str, Any]]] = {}
+    managed_paths_all: set[str] = set()
     for item in report["deployments"]:
         alias = item["target_alias"]
+        if item["state"] != "missing":
+            try:
+                managed_paths_all.add(str(Path(item["target_path"]).expanduser().resolve()))
+            except OSError:
+                managed_paths_all.add(str(item["target_path"]))
         if target_alias and alias != target_alias:
             continue
         if item["state"] == "missing":
             continue
         by_target.setdefault(alias, []).append(item)
 
+    all_aliases = [target_alias] if target_alias else sorted(set(by_target.keys()) | set(targets_cfg.keys()))
+
     groups: list[dict[str, Any]] = []
-    for alias, entries in sorted(by_target.items()):
+    for alias in all_aliases:
+        entries = by_target.get(alias, [])
         seen_skills: dict[str, dict[str, Any]] = {}
-        total_meta_tokens = 0
+        managed_meta_tokens = 0
         for e in entries:
             sid = e["skill_id"]
             if sid in seen_skills:
@@ -325,7 +409,7 @@ def list_installed(ws: WorkspacePaths, *, target_alias: str | None = None) -> di
             v = e.get("variant", "upstream")
             m = (meta.get("metrics") or {}).get(v) or (meta.get("metrics") or {}).get("upstream") or {}
             mtok = int(m.get("metadata_tokens", 0) or 0)
-            total_meta_tokens += mtok
+            managed_meta_tokens += mtok
             seen_skills[sid] = {
                 "skill_id": sid,
                 "variant": v,
@@ -337,12 +421,52 @@ def list_installed(ws: WorkspacePaths, *, target_alias: str | None = None) -> di
                 "summary": meta.get("summary", ""),
                 "paths": [e["target_path"]],
             }
+
+        # Real-disk scan for unmanaged wild skills residing in this target's directories
+        unmanaged_by_name: dict[str, dict[str, Any]] = {}
+        unmanaged_meta_tokens = 0
+        tcfg = targets_cfg.get(alias) or {}
+        for raw_p in tcfg.get("paths", []):
+            root_dir = Path(raw_p).expanduser().resolve()
+            if not root_dir.is_dir():
+                continue
+            try:
+                children = sorted(root_dir.iterdir(), key=lambda p: p.name.lower())
+            except OSError:
+                continue
+            for child in children:
+                if not child.is_dir() or not (child / "SKILL.md").is_file():
+                    continue
+                if is_protected_meta_skill(child.name):
+                    continue
+                resolved_child = str(child.resolve())
+                if resolved_child in managed_paths_all or child.name in seen_skills:
+                    continue
+                if child.name in unmanaged_by_name:
+                    unmanaged_by_name[child.name]["paths"].append(resolved_child)
+                    continue
+                m = compute_variant_metrics(child)
+                mtok = int(m.get("metadata_tokens", 0) or 0)
+                unmanaged_meta_tokens += mtok
+                unmanaged_by_name[child.name] = {
+                    "name": child.name,
+                    "metadata_tokens": mtok,
+                    "paths": [resolved_child],
+                    "hint": f"未纳管外部 Skill，可运行 `python skill_lab.py ingest --from {alias}` 收编管理。",
+                }
+
+        if not seen_skills and not unmanaged_by_name:
+            continue
+
         groups.append(
             {
                 "target_alias": alias,
                 "skill_count": len(seen_skills),
-                "total_metadata_tokens": total_meta_tokens,
+                "unmanaged_count": len(unmanaged_by_name),
+                "total_metadata_tokens": managed_meta_tokens,
+                "actual_total_metadata_tokens": managed_meta_tokens + unmanaged_meta_tokens,
                 "skills": list(seen_skills.values()),
+                "unmanaged_skills": list(unmanaged_by_name.values()),
             }
         )
 
@@ -407,25 +531,57 @@ def pull_back(
     target_alias: str,
     *,
     apply: bool = False,
+    exact_path: str | Path | None = None,
+    sync_siblings: bool = False,
 ) -> dict[str, Any]:
-    """Preview diff between lab variant and deployed project copy; if apply=True, backport into custom/."""
+    """Preview diff between lab variant and deployed copy (intelligently selecting drifted path in multi-path targets)."""
     meta = _load_meta_or_raise(ws, skill_id)
     targets = _load_targets(ws)
     if target_alias not in targets:
         raise SkillLabError(f"Unknown target alias: `{target_alias}`.")
 
-    # Locate target copy
-    target_dir: Path | None = None
+    existing_dirs: list[Path] = []
     for raw_p in targets[target_alias].get("paths", []):
         cand = Path(raw_p).expanduser().resolve() / skill_id
         if cand.exists():
-            target_dir = cand
-            break
-    if target_dir is None:
+            existing_dirs.append(cand)
+
+    if not existing_dirs:
         raise SkillLabError(f"Deployed copy of `{skill_id}` not found under target `{target_alias}`.")
 
     current_variant = meta.get("active_variant", "upstream")
     lab_dir = ws.skill_variant_dir(skill_id, current_variant)
+
+    target_dir: Path | None = None
+    if exact_path:
+        wanted = Path(exact_path).expanduser().resolve()
+        for cand in existing_dirs:
+            if cand == wanted or cand.parent == wanted:
+                target_dir = cand
+                break
+        if target_dir is None:
+            raise SkillLabError(
+                f"Specified --path `{wanted}` does not match any deployed copy of `{skill_id}` under `{target_alias}`."
+            )
+    else:
+        drifted_candidates: list[tuple[Path, str]] = []
+        for cand in existing_dirs:
+            d_info = _diff_two_dirs(lab_dir, cand, f"lab/{current_variant}", f"target/{target_alias}")
+            if d_info["has_changes"]:
+                drifted_candidates.append((cand, hash_directory(cand)))
+
+        if not drifted_candidates:
+            target_dir = existing_dirs[0]
+        else:
+            unique_hashes = {h for _, h in drifted_candidates}
+            if len(unique_hashes) == 1:
+                target_dir = drifted_candidates[0][0]
+            else:
+                lines = "\n".join(f"- {p}" for p, _ in drifted_candidates)
+                raise SkillLabError(
+                    f"目标组 `{target_alias}` 下存在多个发生不同修改的副本，请使用 `--path <目录>` 明确指定以哪份为准：\n{lines}"
+                )
+
     diff_info = _diff_two_dirs(lab_dir, target_dir, f"lab/{current_variant}", f"target/{target_alias}")
 
     if not apply:
@@ -433,6 +589,7 @@ def pull_back(
             "skill_id": skill_id,
             "target_alias": target_alias,
             "target_path": str(target_dir),
+            "checked_paths": [str(p) for p in existing_dirs],
             "applied": False,
             "diff": diff_info,
         }
@@ -456,13 +613,23 @@ def pull_back(
     meta["security"]["custom"] = insp["security"]
     _save_meta(ws, skill_id, meta)
 
-    # Refresh deployment record hash so target is now synced with custom/
+    synced_siblings: list[str] = []
+    if sync_siblings:
+        for sib in existing_dirs:
+            if sib != target_dir and not is_link_mount(sib):
+                copy_directory(custom_dir, sib)
+                synced_siblings.append(str(sib))
+
+    # Refresh deployment record hash for the backported (and optionally sibling-synced) paths
     deployments = _load_deployments(ws)
+    target_dir_str = str(target_dir)
     for d in deployments:
         if d.get("skill_id") == skill_id and d.get("target_alias") == target_alias:
-            d["variant"] = "custom"
-            d["source_hash"] = insp["dir_hash"]
-            d["deployed_hash"] = hash_directory(target_dir)
+            dpath = str(d.get("target_path", ""))
+            if dpath == target_dir_str or dpath in synced_siblings:
+                d["variant"] = "custom"
+                d["source_hash"] = insp["dir_hash"]
+                d["deployed_hash"] = insp["dir_hash"]
     _save_deployments(ws, deployments)
     rebuild_index(ws)
 
@@ -471,6 +638,7 @@ def pull_back(
         "target_alias": target_alias,
         "target_path": str(target_dir),
         "applied": True,
+        "synced_siblings": synced_siblings,
         "custom_hash": insp["dir_hash"],
         "risk_level": insp["security"]["risk_level"],
         "diff": diff_info,

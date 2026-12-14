@@ -135,11 +135,11 @@ def ai_analyze_skill(
         "- tech_stack (list of lowercase tools/tech names, empty list if general)\n"
         "- workflow_stage (list chosen ONLY from allowed stages)\n"
         "- skill_type (one of: guidelines, workflow, tool-wrapper, template, audit)\n"
-        "- caveats (list of 0-2 plain-Chinese one-line warnings/limitations)\n"
-        "- should_trigger (list of 3 natural Chinese user prompts that SHOULD trigger this skill)\n"
-        "- should_not_trigger (list of 3 realistic prompts that should NOT trigger this skill)\n"
+        "- caveats (list of 0-2 plain-Chinese one-line warnings/limitations; if original skill is English and likely to reply in English or miss Chinese triggers, explicitly mention it here!)\n"
+        "- should_trigger (list of 4 realistic user prompts mixing pure Chinese + Chinese-English/English phrasings to test cross-lingual triggering)\n"
+        "- should_not_trigger (list of 3 realistic near-miss prompts that should NOT trigger this skill)\n"
         "- task_prompts (list of 1-2 objects: {name, prompt, expected_signals: [...]})\n"
-        "- analysis_markdown (string: concise, friendly plain-Chinese notes covering strengths, weaknesses, and how to try it)"
+        "- analysis_markdown (string: concise, friendly plain-Chinese notes covering strengths, weaknesses, Chinese usability/output-language tendency, and how to try it)"
     )
 
     user_prompt = (
@@ -329,7 +329,29 @@ def ai_compare_skills(
 def ai_recommend(ws: WorkspacePaths, query: str, *, top_n: int = 5) -> dict[str, Any]:
     """Use full-vault catalog-brief + standalone LLM to perform cross-lingual multi-slot scenario recommendation."""
     brief = export_catalog_brief(ws, include_rejected=False)
-    offline = recommend_for_scenario(ws, query, top_n=top_n)
+    alt_query: str | None = None
+    # When vault is large or mixed-language, translate/expand search keywords to the other language for fair offline prefilter
+    if brief["skill_count"] > 0:
+        try:
+            q_resp = chat_completion(
+                ws,
+                [
+                    {
+                        "role": "system",
+                        "content": (
+                            "Extract 5-8 concise search keywords in the OTHER language (Chinese->English or English->Chinese) "
+                            "for matching AI Agent Skills. Output ONLY space-separated keywords, nothing else."
+                        ),
+                    },
+                    {"role": "user", "content": query[:600]},
+                ],
+                temperature=0.0,
+                max_tokens=64,
+            )
+            alt_query = str(q_resp.get("content", "")).strip() or None
+        except Exception:
+            alt_query = None
+    offline = recommend_for_scenario(ws, query, alt_query=alt_query, top_n=top_n)
 
     system_prompt = (
         "You are the skill-lab Scenario Recommender. The user may EITHER paste a complete, detailed task prompt "

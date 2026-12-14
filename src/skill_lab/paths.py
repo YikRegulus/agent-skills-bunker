@@ -138,6 +138,10 @@ class WorkspacePaths:
         return self.root / ".skill-lab"
 
     @property
+    def trash_dir(self) -> Path:
+        return self.root / ".trash"
+
+    @property
     def active_json(self) -> Path:
         return self.state_dir / "active.json"
 
@@ -228,8 +232,8 @@ def resolve_workspace(explicit: str | Path | None = None, *, cwd: Path | None = 
         if is_workspace_root(root):
             return WorkspacePaths(root=root)
         raise WorkspaceNotFoundError(
-            f"Default workspace configured in {global_config_path()} no longer exists or is uninitialized: {root}. "
-            "Run `skill-lab init` or `skill-lab workspace use <dir>`."
+            f"默认工作区路径已不存在或未初始化（配置位于 {global_config_path()}）：{root}\n"
+            "如果你之前移动或重命名了 skill-lab 文件夹，请在新目录内运行 `python skill_lab.py workspace use ./vault` 重新绑定，或运行 `skill-lab init` 新建工作区。"
         )
 
     raise WorkspaceNotFoundError(

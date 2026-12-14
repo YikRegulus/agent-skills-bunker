@@ -118,27 +118,58 @@ def detect_collisions(
     warn_threshold: float = 0.25,
     high_threshold: float = 0.45,
 ) -> list[dict[str, Any]]:
-    """Detect pairwise trigger description collisions across a list of skill metadata dicts."""
-    prepared: list[tuple[str, set[str]]] = []
+    """Detect pairwise trigger collisions using dual channels:
+
+    - Channel A (`raw_description`): name + raw description (catches same-language direct trigger overlap)
+    - Channel B (`normalized_intent`): summary + use_when + tags (catches cross-language ZH vs EN functional overlap)
+    """
+    prepared: list[tuple[str, set[str], set[str]]] = []
     for meta in skill_metas:
         sid = meta["id"]
-        desc_text = f"{meta.get('name', '')} {meta.get('description', '')} {meta.get('summary', '')}"
-        prepared.append((sid, extract_terms(desc_text)))
+        app = meta.get("applicability") or {}
+        raw_text = f"{meta.get('name', '')} {meta.get('description', '')}"
+        intent_text = " ".join(
+            [
+                meta.get("summary", ""),
+                " ".join(app.get("use_when") or []),
+                " ".join(meta.get("tags") or []),
+            ]
+        )
+        prepared.append((sid, extract_terms(raw_text), extract_terms(intent_text)))
 
     collisions: list[dict[str, Any]] = []
     for i in range(len(prepared)):
-        id_a, terms_a = prepared[i]
+        id_a, raw_a, intent_a = prepared[i]
         for j in range(i + 1, len(prepared)):
-            id_b, terms_b = prepared[j]
-            score = jaccard_similarity(terms_a, terms_b)
-            shared = sorted(terms_a & terms_b)
-            if score >= warn_threshold or (len(shared) >= 5 and score >= warn_threshold * 0.7):
+            id_b, raw_b, intent_b = prepared[j]
+            sim_raw = jaccard_similarity(raw_a, raw_b)
+            shared_raw = sorted(raw_a & raw_b)
+            sim_intent = jaccard_similarity(intent_a, intent_b) if (intent_a and intent_b) else 0.0
+            shared_intent = sorted(intent_a & intent_b) if (intent_a and intent_b) else []
+
+            raw_hit = sim_raw >= warn_threshold or (len(shared_raw) >= 5 and sim_raw >= warn_threshold * 0.7)
+            intent_hit = sim_intent >= warn_threshold or (len(shared_intent) >= 4 and sim_intent >= warn_threshold * 0.7)
+
+            if raw_hit or intent_hit:
+                score = max(sim_raw, sim_intent)
+                if raw_hit and intent_hit:
+                    channel = "both"
+                    shared = sorted(set(shared_raw) | set(shared_intent))
+                elif intent_hit:
+                    channel = "normalized_intent"
+                    shared = shared_intent
+                else:
+                    channel = "raw_description"
+                    shared = shared_raw
                 severity = "high" if score >= high_threshold else "medium"
                 collisions.append(
                     {
                         "skill_a": id_a,
                         "skill_b": id_b,
                         "similarity": round(score, 3),
+                        "raw_similarity": round(sim_raw, 3),
+                        "intent_similarity": round(sim_intent, 3),
+                        "match_channel": channel,
                         "severity": severity,
                         "shared_terms": shared[:12],
                     }

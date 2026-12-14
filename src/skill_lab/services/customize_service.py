@@ -7,8 +7,17 @@ from pathlib import Path
 from typing import Any
 
 from ..frontmatter import parse_skill_md
-from ..fs_utils import copy_directory, is_probably_text_file, iter_skill_files, remove_mount
-from ..models import SkillLabError
+from ..fs_utils import (
+    assert_safe_child_dir,
+    atomic_write_json,
+    compute_path_size,
+    copy_directory,
+    is_probably_text_file,
+    iter_skill_files,
+    move_to_trash,
+    remove_mount,
+)
+from ..models import SkillLabError, now_iso, slugify
 from ..paths import WorkspacePaths
 from .index_service import rebuild_index
 from .library_service import _load_meta_or_raise, _save_meta, inspect_variant_dir
@@ -189,17 +198,66 @@ def mark_merged(ws: WorkspacePaths, skill_id: str) -> dict[str, Any]:
     }
 
 
-def reset_custom(ws: WorkspacePaths, skill_id: str, *, confirm: bool = False) -> dict[str, Any]:
-    """Remove custom/ and base/ and switch active_variant back to upstream."""
-    if not confirm:
-        raise SkillLabError("Pass --confirm to reset and delete local custom/ edits.")
+def reset_custom(
+    ws: WorkspacePaths,
+    skill_id: str,
+    *,
+    confirm_name: str | None = None,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Conservatively move custom/ and base/ into vault/.trash/ (recoverable) and switch back to upstream."""
     meta = _load_meta_or_raise(ws, skill_id)
     up_dir = ws.skill_variant_dir(skill_id, "upstream")
+    custom_dir = ws.skill_variant_dir(skill_id, "custom")
+    base_dir = ws.skill_variant_dir(skill_id, "base")
+
     if not up_dir.exists():
         raise SkillLabError(f"Cannot reset `{skill_id}` because upstream/ does not exist.")
 
-    remove_mount(ws.skill_variant_dir(skill_id, "custom"))
-    remove_mount(ws.skill_variant_dir(skill_id, "base"))
+    if confirm_name is not None and confirm_name != skill_id:
+        raise SkillLabError(
+            f"确认名称不匹配：需要精确输入技能 ID `{skill_id}`，实际收到 `{confirm_name}`。未删除任何本地微调。"
+        )
+
+    confirmed = bool(confirm) or (confirm_name == skill_id)
+    if not confirmed:
+        return {
+            "id": skill_id,
+            "dry_run": True,
+            "reset": False,
+            "requires_exact_confirm": skill_id,
+            "custom_exists": custom_dir.exists(),
+            "base_exists": base_dir.exists(),
+            "custom_size_bytes": compute_path_size(custom_dir) if custom_dir.exists() else 0,
+            "hint": (
+                f"仅预览未删除。确认放弃本地微调并移入回收站（可随时 restore 恢复），请传入 `--confirm {skill_id}`。"
+            ),
+        }
+
+    trashed_entries: list[dict[str, Any]] = []
+    skill_root = ws.skill_dir(skill_id)
+    if custom_dir.exists():
+        trashed_entries.append(
+            move_to_trash(
+                ws.trash_dir,
+                custom_dir,
+                allowed_parent=skill_root,
+                action="reset-custom",
+                skill_id=skill_id,
+                metadata={"variant": "custom"},
+            )
+        )
+    if base_dir.exists():
+        trashed_entries.append(
+            move_to_trash(
+                ws.trash_dir,
+                base_dir,
+                allowed_parent=skill_root,
+                action="reset-base",
+                skill_id=skill_id,
+                metadata={"variant": "base"},
+            )
+        )
 
     meta["has_custom"] = False
     meta["active_variant"] = "upstream"
@@ -216,4 +274,11 @@ def reset_custom(ws: WorkspacePaths, skill_id: str, *, confirm: bool = False) ->
 
     _save_meta(ws, skill_id, meta)
     rebuild_index(ws)
-    return {"id": skill_id, "reset": True, "active_variant": "upstream"}
+    return {
+        "id": skill_id,
+        "dry_run": False,
+        "reset": True,
+        "active_variant": "upstream",
+        "trashed": [t["trash_id"] for t in trashed_entries],
+        "restore_hint": "如需找回刚重置的自定义副本，运行 `python skill_lab.py trash list` 与 `trash restore <trash-id>`。",
+    }

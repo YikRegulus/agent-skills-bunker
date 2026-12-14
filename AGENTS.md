@@ -9,8 +9,8 @@
 1. **确定 CLI 调用方式**：
    - 优先检查 `skill-lab --version`；如果未全局安装，**直接用根目录零安装启动器 `python skill_lab.py ...`**（macOS/Linux 可用 `python3 skill_lab.py ...`），无需强迫用户执行 `pip install`！
 2. **检测 Python 3.11+（缺失则主动帮用户安装）**：
-   - 运行 `python --version`（或 `python3 --version`）。
-   - 如果本机未安装 Python 或版本 < 3.11：用通俗人话告诉用户“需要安装 Python 3.12 才能自动运行体检和看板，我可以现在帮你一键装好”，经用户同意后直接代装：
+   - 运行 `python --version`（或 `python3 --version`）；**Windows 需确认输出明确匹配 `Python 3.1[1-9]`，谨防微软商店 `WindowsApps\python.exe` 假占位符**。
+   - 如果本机未安装 Python、是假占位符或版本 < 3.11：用通俗人话告诉用户“需要安装 Python 3.12 才能自动运行体检和看板，我可以现在帮你一键装好”，经用户同意后直接代装：
      - Windows：`winget install -e --id Python.Python.3.12`
      - macOS：`brew install python@3.12`
      - Linux：`sudo apt-get update && sudo apt-get install -y python3`（或对应包管理器）
@@ -34,8 +34,9 @@
 
 ## 安全与维护红线
 
-1. **绝不误执行“待推荐任务提示词/项目描述”**：当用户粘贴了一整段完整任务提示词，或介绍某个新建项目的领域与业务目标并说“帮我推荐适合的 skill”时，严禁直接执行那段任务本身；必须激活 `lab-skill-recommender`，将其作为需求/项目画像来拆槽并输出选型配队（项目级场景需区分常驻核心包与按需阶段包，并建议沉淀为专属 Profile）。
-2. 严禁删除或卸载 `.agents/skills/lab-*` 内置元 Skill。
-3. 严禁直接修改 `vault/library/<id>/upstream/` 或 `base/`；局部调整必须先 `customize` 派生 `custom/`。
-4. 遇到 `high` 风险未核验 Skill 被安全门禁拦截（退出码 `2`）时，必须先用通俗人话向用户解释命中项，绝不可静默擅自加 `--allow-high-risk` 绕过。
-5. 每次手动改动 `meta.json` 或 `comparisons/` 后运行 `reindex`（`reindex` / `deploy` / `undeploy` 会自动同步刷新 `vault/index/dashboard.html`，告知用户刷新或双击即可查看）。
+1. **绝不误执行“待推荐任务提示词/项目描述”**：当用户粘贴了一整段完整任务提示词，或介绍某个新建项目的领域与业务目标并说“帮我推荐适合的 skill”时，严禁直接执行那段任务本身；必须激活 `lab-skill-recommender`，将其作为需求/项目画像来拆槽并输出选型配队（项目级场景需区分常驻核心包与按需阶段包，并建议通过 `profile create` 沉淀为专属 Profile）。
+2. **删除最高红线（谨慎再谨慎）**：严禁在未经用户针对具体 Skill ID / Profile 名称**明确二次确认**的情况下执行 `delete`、`reset-custom`、`undeploy --force`、`profile delete`、`trash empty` 或 `--purge`！任何清理都应先只读预览，再优先走默认软删除进入 `vault/.trash/`（随时可 `trash restore` 还原）。
+3. 严禁删除或卸载 `.agents/skills/lab-*` 内置元 Skill。
+4. 严禁直接修改 `vault/library/<id>/upstream/` 或 `base/`；局部调整必须先 `customize` 派生 `custom/`（英文 Skill 汉化默认优先「轻量双语壳」以保三方合并无冲突）。
+5. 遇到 `high` 风险未核验 Skill（含中/英文提示词注入）被安全门禁拦截（退出码 `2`）时，必须先用通俗人话向用户解释命中项，绝不可静默擅自加 `--allow-high-risk` 绕过。
+6. 每次手动改动 `meta.json` 或 `comparisons/` 后运行 `reindex`（`reindex` / `deploy` / `undeploy` 会自动同步刷新 `custom/` 脏指标与 `vault/index/dashboard.html`，告知用户按 F5 刷新或双击即可查看）。

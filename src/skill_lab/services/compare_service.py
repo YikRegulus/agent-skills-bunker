@@ -28,6 +28,8 @@ def compare_skills(
     metas = [_load_meta_or_raise(ws, sid) for sid in unique_ids]
     rows: list[dict[str, Any]] = []
     term_sets: dict[str, set[str]] = {}
+    raw_sets: dict[str, set[str]] = {}
+    intent_sets: dict[str, set[str]] = {}
 
     for m in metas:
         v = m.get("active_variant", "upstream")
@@ -53,21 +55,23 @@ def compare_skills(
                 "has_references": bool(metrics.get("has_references", False)),
                 "risk_level": sec.get("risk_level", "low"),
                 "os_compat": env.get("os_compat", "cross_platform"),
+                "language": env.get("language", "en"),
                 "summary": m.get("summary", ""),
                 "use_when": app.get("use_when", []),
                 "avoid_when": app.get("avoid_when", []),
             }
         )
-        desc_text = " ".join(
+        raw_text = f"{m.get('name', '')} {m.get('description', '')}"
+        intent_text = " ".join(
             [
-                m.get("name", ""),
-                m.get("description", ""),
                 m.get("summary", ""),
                 " ".join(app.get("use_when", [])),
                 " ".join(m.get("tags", [])),
             ]
         )
-        term_sets[m["id"]] = extract_terms(desc_text)
+        raw_sets[m["id"]] = extract_terms(raw_text)
+        intent_sets[m["id"]] = extract_terms(intent_text)
+        term_sets[m["id"]] = raw_sets[m["id"]] | intent_sets[m["id"]]
 
     sets_list = list(term_sets.values())
     common_terms = sorted(set.intersection(*sets_list)) if sets_list else []
@@ -80,12 +84,18 @@ def compare_skills(
     for i in range(len(unique_ids)):
         for j in range(i + 1, len(unique_ids)):
             a, b = unique_ids[i], unique_ids[j]
-            sim = jaccard_similarity(term_sets[a], term_sets[b])
+            sim_raw = jaccard_similarity(raw_sets[a], raw_sets[b])
+            sim_intent = jaccard_similarity(intent_sets[a], intent_sets[b]) if (intent_sets[a] and intent_sets[b]) else 0.0
+            sim = max(sim_raw, sim_intent)
+            channel = "normalized_intent" if sim_intent > sim_raw else "raw_description"
             pairwise.append(
                 {
                     "skill_a": a,
                     "skill_b": b,
                     "similarity": round(sim, 3),
+                    "raw_similarity": round(sim_raw, 3),
+                    "intent_similarity": round(sim_intent, 3),
+                    "match_channel": channel,
                     "shared_terms": sorted(term_sets[a] & term_sets[b])[:15],
                 }
             )

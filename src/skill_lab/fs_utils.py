@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -11,6 +12,9 @@ import stat
 import subprocess
 import sys
 from typing import Any
+import uuid
+
+from .models import SkillLabError, now_iso, slugify
 
 IGNORE_DIR_NAMES = {".git", "__pycache__", ".venv", "node_modules", ".pytest_cache"}
 IGNORE_FILE_NAMES = {".DS_Store", "Thumbs.db"}
@@ -141,6 +145,169 @@ def remove_mount(path: Path) -> None:
         shutil.rmtree(path)
     else:
         path.unlink()
+
+
+def compute_path_size(path: Path) -> int:
+    """Compute total file size in bytes without following symlinks/junctions."""
+    if not path.exists() or is_link_mount(path):
+        return 0
+    if path.is_file():
+        try:
+            return path.stat().st_size
+        except OSError:
+            return 0
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(path, followlinks=False):
+        for fname in filenames:
+            try:
+                total += (Path(dirpath) / fname).stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def assert_safe_child_dir(
+    target: Path,
+    allowed_parent: Path,
+    *,
+    allow_nested: bool = False,
+) -> Path:
+    """Path Containment Fence: refuse any destructive operation outside allowed_parent.
+
+    Never deletes filesystem roots, user home, workspace roots, allowed_parent itself,
+    or paths escaping via `..`. For symlinks/junctions, checks the link entry's parent
+    rather than following the link.
+    """
+    parent_res = allowed_parent.expanduser().resolve()
+    raw_target = target.expanduser()
+    if not raw_target.name or raw_target.name in (".", ".."):
+        raise SkillLabError(f"Refused unsafe target path: {target}")
+
+    # Resolve parent lexically/physically without following a leaf symlink/junction
+    leaf_parent_res = raw_target.parent.resolve()
+    lexical_target = leaf_parent_res / raw_target.name
+    home_res = Path.home().resolve()
+
+    if lexical_target == lexical_target.parent or lexical_target == home_res or lexical_target == parent_res:
+        raise SkillLabError(f"Refused destructive operation on protected path: {lexical_target}")
+
+    if allow_nested:
+        if leaf_parent_res != parent_res and parent_res not in leaf_parent_res.parents:
+            raise SkillLabError(
+                f"Refused path outside allowed parent `{parent_res}`: `{lexical_target}`"
+            )
+    else:
+        if leaf_parent_res != parent_res:
+            raise SkillLabError(
+                f"Refused path not directly inside allowed parent `{parent_res}`: `{lexical_target}`"
+            )
+
+    # For non-link real directories/files, also verify resolved path stays inside parent_res
+    if not is_link_mount(lexical_target) and lexical_target.exists():
+        real_target = lexical_target.resolve()
+        if real_target == parent_res or parent_res not in real_target.parents:
+            raise SkillLabError(
+                f"Refused resolved path escaping allowed parent `{parent_res}`: `{real_target}`"
+            )
+    return lexical_target
+
+
+def safe_remove_child(
+    target: Path,
+    allowed_parent: Path,
+    *,
+    allow_nested: bool = False,
+) -> None:
+    """Validate path containment fence before removing a directory, file, or link mount."""
+    checked = assert_safe_child_dir(target, allowed_parent, allow_nested=allow_nested)
+    remove_mount(checked)
+
+
+def move_to_trash(
+    trash_root: Path,
+    source_path: Path,
+    *,
+    allowed_parent: Path,
+    action: str,
+    skill_id: str,
+    metadata: dict[str, Any] | None = None,
+    allow_nested: bool = False,
+) -> dict[str, Any]:
+    """Conservatively move a file or folder into vault/.trash/ with a manifest for 1-step restore.
+
+    Uses copy-verify-manifest-then-remove so an interruption never causes data loss.
+    """
+    checked = assert_safe_child_dir(source_path, allowed_parent, allow_nested=allow_nested)
+    if not checked.exists() and not checked.is_symlink():
+        raise SkillLabError(f"Path does not exist and cannot be moved to trash: {checked}")
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    token = uuid.uuid4().hex[:6]
+    safe_action = slugify(action)
+    safe_sid = slugify(skill_id)
+    trash_id = f"{safe_action}-{safe_sid}-{stamp}-{token}"
+
+    entry_dir = trash_root / trash_id
+    payload_dir = entry_dir / "payload"
+    entry_dir.mkdir(parents=True, exist_ok=True)
+
+    was_link = is_link_mount(checked)
+    size_bytes = 0
+    is_file_payload = False
+    link_target = ""
+
+    if was_link:
+        try:
+            link_target = str(checked.resolve())
+        except OSError:
+            link_target = ""
+    elif checked.is_dir():
+        size_bytes = compute_path_size(checked)
+        shutil.copytree(checked, payload_dir, symlinks=True)
+        if not payload_dir.is_dir():
+            raise SkillLabError(f"Trash backup verification failed for {checked}; original was NOT removed.")
+    else:
+        is_file_payload = True
+        size_bytes = compute_path_size(checked)
+        payload_dir.mkdir(parents=True, exist_ok=True)
+        dst_file = payload_dir / checked.name
+        shutil.copy2(checked, dst_file)
+        if not dst_file.is_file():
+            raise SkillLabError(f"Trash backup verification failed for {checked}; original was NOT removed.")
+
+    manifest: dict[str, Any] = {
+        "trash_id": trash_id,
+        "action": action,
+        "skill_id": skill_id,
+        "original_path": str(checked),
+        "is_file": is_file_payload,
+        "file_name": checked.name if is_file_payload else "",
+        "was_link_mount": was_link,
+        "link_target": link_target,
+        "size_bytes": size_bytes,
+        "created_at": now_iso(),
+        "metadata": metadata or {},
+    }
+    atomic_write_json(entry_dir / "manifest.json", manifest)
+
+    # Remove original ONLY AFTER payload + manifest are durably written
+    remove_mount(checked)
+    return manifest
+
+
+def list_trash_entries(trash_root: Path) -> list[dict[str, Any]]:
+    """List recoverable soft-deleted entries inside vault/.trash/ newest first."""
+    if not trash_root.exists():
+        return []
+    entries: list[dict[str, Any]] = []
+    for child in sorted(trash_root.iterdir(), key=lambda p: p.name.lower(), reverse=True):
+        if not child.is_dir():
+            continue
+        manifest = read_json(child / "manifest.json")
+        if isinstance(manifest, dict) and manifest.get("trash_id"):
+            entries.append({**manifest, "trash_dir": str(child)})
+    entries.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
+    return entries
 
 
 def copy_directory(src: Path, dst: Path) -> None:

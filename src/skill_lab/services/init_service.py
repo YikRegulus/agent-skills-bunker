@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 import subprocess
 from typing import Any
 
@@ -48,6 +49,13 @@ def detect_local_agent_targets() -> list[dict[str, Any]]:
         expanded = Path(raw_path).expanduser().resolve()
         parent_exists = expanded.parent.exists()
         exists = expanded.exists()
+        has_real_config = exists
+        if not has_real_config and parent_exists:
+            try:
+                # Ignore empty leftover parent folders left behind after uninstalling an IDE
+                has_real_config = any(expanded.parent.iterdir())
+            except OSError:
+                has_real_config = False
         skill_count = 0
         if exists:
             skill_count = sum(1 for p in expanded.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
@@ -58,6 +66,7 @@ def detect_local_agent_targets() -> list[dict[str, Any]]:
                 "resolved_path": str(expanded),
                 "exists": exists,
                 "parent_exists": parent_exists,
+                "has_real_config": has_real_config,
                 "detected_skills": skill_count,
                 "description": desc,
             }
@@ -137,7 +146,7 @@ def init_workspace(
         targets_map: dict[str, Any] = {}
         all_global_paths: list[str] = []
         for item in detected:
-            if item["exists"] or item["parent_exists"] or item["alias"] == "global-agents":
+            if item["exists"] or item.get("has_real_config") or item["alias"] == "global-agents":
                 targets_map[item["alias"]] = {
                     "scope": "global",
                     "mode": "copy",
@@ -159,17 +168,21 @@ def init_workspace(
 
     git_initialized = False
     if init_git and not (root / ".git").exists():
-        proc = subprocess.run(
-            ["git", "init"],
-            cwd=str(root),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        git_initialized = proc.returncode == 0
-        if not git_initialized:
-            warnings.append(f"git init failed: {(proc.stderr or proc.stdout).strip()}")
+        git_bin = shutil.which("git")
+        if not git_bin:
+            warnings.append("Git is not installed on this machine; skipped `git init` (vault works fully without Git).")
+        else:
+            proc = subprocess.run(
+                [git_bin, "init"],
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            git_initialized = proc.returncode == 0
+            if not git_initialized:
+                warnings.append(f"git init failed: {(proc.stderr or proc.stdout).strip()}")
 
     if set_default:
         set_default_workspace(root)

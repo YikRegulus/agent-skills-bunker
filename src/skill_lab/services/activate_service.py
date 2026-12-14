@@ -10,7 +10,7 @@ from ..fs_utils import (
     create_link_mount,
     normalize_deploy_mode,
     read_json,
-    remove_mount,
+    safe_remove_child,
 )
 from ..models import SecurityGateError, SkillLabError, now_iso
 from ..paths import WorkspacePaths, is_protected_meta_skill
@@ -105,7 +105,7 @@ def activate_skill(
         "mode": actual_mode,
         "mount_path": str(dst_dir),
         "warning": warning,
-        "note": "Start a new Agent session or explicitly read the mounted SKILL.md if your Agent caches skills at session start.",
+        "note": "💡 提示：已挂载到实验室 .agents/skills/ 试用区。多数 AI 工具会缓存当前会话的 Skill 列表，若本对话未自动触发，请「新开一个对话」或让 AI 先读取刚挂载的 SKILL.md。",
     }
 
 
@@ -131,7 +131,7 @@ def deactivate_skill(
             continue
         mount_path = ws.agents_skills_dir / sid
         if mount_path.exists() or mount_path.is_symlink():
-            remove_mount(mount_path)
+            safe_remove_child(mount_path, ws.agents_skills_dir)
         active_map.pop(sid, None)
         removed.append(sid)
 

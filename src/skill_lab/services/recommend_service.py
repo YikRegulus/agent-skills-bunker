@@ -39,23 +39,57 @@ def _read_analysis_excerpt(ws: WorkspacePaths, skill_id: str) -> str:
         return ""
 
 
+def _compute_single_track_relevance(
+    meta: dict[str, Any],
+    q_lower: str,
+    q_terms: set[str],
+    hv_terms: set[str],
+    desc_terms: set[str],
+    an_terms: set[str],
+) -> tuple[float, set[str]]:
+    if not q_lower and not q_terms:
+        return (0.0, set())
+    app = meta.get("applicability") or {}
+    hv_overlap = q_terms & hv_terms
+    desc_overlap = (q_terms & desc_terms) - hv_overlap
+    an_overlap = (q_terms & an_terms) - hv_overlap - desc_overlap
+
+    rel = len(hv_overlap) * 2.2 + len(desc_overlap) * 1.2 + len(an_overlap) * 0.4
+    # Direct substring boost for short phrases / Chinese terms
+    for phrase in (app.get("use_when") or []) + (meta.get("tags") or []):
+        p_low = phrase.lower().strip()
+        if len(p_low) >= 2 and p_low in q_lower:
+            rel += 2.5
+    return (rel, hv_overlap | desc_overlap | an_overlap)
+
+
 def _score_skill_for_query(
     ws: WorkspacePaths,
     meta: dict[str, Any],
     query: str,
     query_terms: set[str],
     *,
+    alt_query: str | None = None,
+    alt_terms: set[str] | None = None,
     stage: str | None = None,
     stack: str | None = None,
 ) -> dict[str, Any]:
     app = meta.get("applicability") or {}
     q_lower = query.lower()
+    alt_lower = (alt_query or "").lower()
+    alt_t = alt_terms or set()
 
-    # Negative filter: avoid_when
+    # Negative filter: avoid_when checked against BOTH original and translated queries
     avoid_hits: list[str] = []
     for av in app.get("avoid_when") or []:
+        av_low = av.lower()
         av_terms = extract_terms(av)
-        if av.lower() in q_lower or (av_terms and len(av_terms & query_terms) >= max(2, int(len(av_terms) * 0.6))):
+        orig_hit = av_low in q_lower or (av_terms and len(av_terms & query_terms) >= max(2, int(len(av_terms) * 0.6)))
+        alt_hit = bool(
+            alt_lower
+            and (av_low in alt_lower or (av_terms and len(av_terms & alt_t) >= max(2, int(len(av_terms) * 0.6))))
+        )
+        if orig_hit or alt_hit:
             avoid_hits.append(av)
 
     # Hard optional filters
@@ -88,16 +122,11 @@ def _score_skill_for_query(
     desc_terms = extract_terms(desc_text)
     an_terms = extract_terms(analysis_text)
 
-    hv_overlap = query_terms & hv_terms
-    desc_overlap = (query_terms & desc_terms) - hv_overlap
-    an_overlap = (query_terms & an_terms) - hv_overlap - desc_overlap
+    rel_orig, matched_orig = _compute_single_track_relevance(meta, q_lower, query_terms, hv_terms, desc_terms, an_terms)
+    rel_alt, matched_alt = _compute_single_track_relevance(meta, alt_lower, alt_t, hv_terms, desc_terms, an_terms)
 
-    base_rel = len(hv_overlap) * 2.2 + len(desc_overlap) * 1.2 + len(an_overlap) * 0.4
-    # Direct substring boost for short phrases / Chinese terms
-    for phrase in (app.get("use_when") or []) + (meta.get("tags") or []):
-        p_low = phrase.lower().strip()
-        if len(p_low) >= 2 and p_low in q_lower:
-            base_rel += 2.5
+    # Fair dual-track scoring: prevents already-translated bilingual skills from unfairly doubling score over pure EN/ZH skills
+    base_rel = max(rel_orig, rel_alt) + 0.15 * min(rel_orig, rel_alt)
 
     if base_rel <= 0.0:
         return {"score": 0.0, "avoid_hits": avoid_hits, "matched_terms": []}
@@ -117,7 +146,7 @@ def _score_skill_for_query(
     avoid_penalty = 0.05 if avoid_hits else 1.0
 
     final_score = round(base_rel * status_w * eval_w * quality_w * safety_w * avoid_penalty, 3)
-    matched_terms = sorted(hv_overlap | desc_overlap | an_overlap)[:12]
+    matched_terms = sorted(matched_orig | matched_alt)[:12]
     return {"score": final_score, "avoid_hits": avoid_hits, "matched_terms": matched_terms}
 
 
@@ -125,6 +154,7 @@ def recommend_for_scenario(
     ws: WorkspacePaths,
     query: str,
     *,
+    alt_query: str | None = None,
     top_n: int = 5,
     stage: str | None = None,
     stack: str | None = None,
@@ -132,6 +162,7 @@ def recommend_for_scenario(
 ) -> dict[str, Any]:
     """Recommend verified skills from private vault, warn on rejected pitfalls, and audit bundle health."""
     query_terms = extract_terms(query)
+    alt_terms = extract_terms(alt_query or "")
     metas = load_all_metas(ws)
     lab_cfg = read_json(ws.lab_config, default_lab_config()) or default_lab_config()
 
@@ -141,7 +172,16 @@ def recommend_for_scenario(
     avoided_notes: list[dict[str, Any]] = []
 
     for meta in metas:
-        scored = _score_skill_for_query(ws, meta, query, query_terms, stage=stage, stack=stack)
+        scored = _score_skill_for_query(
+            ws,
+            meta,
+            query,
+            query_terms,
+            alt_query=alt_query,
+            alt_terms=alt_terms,
+            stage=stage,
+            stack=stack,
+        )
         if scored["avoid_hits"]:
             avoided_notes.append({"id": meta["id"], "avoid_when_matched": scored["avoid_hits"]})
             continue
@@ -241,6 +281,7 @@ def recommend_for_scenario(
 
     return {
         "query": query,
+        "alt_query": alt_query,
         "filters": {"stage": stage, "stack": stack},
         "recommended": [_format_rec(s, m, sc) for s, m, sc in top_verified],
         "vault_candidates": [_format_rec(s, m, sc) for s, m, sc in top_candidates],

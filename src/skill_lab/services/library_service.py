@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 from pathlib import Path
 import os
 import re
@@ -14,18 +15,23 @@ from urllib.parse import urlparse
 import urllib.request
 import zipfile
 
-from ..analyzer import compute_variant_metrics
+from ..analyzer import compute_variant_metrics, estimate_tokens
 from ..auditor import check_local_cli_availability, detect_environment, scan_security
 from ..frontmatter import parse_skill_md
 from ..fs_utils import (
+    assert_safe_child_dir,
     atomic_write_json,
     atomic_write_text,
+    compute_path_size,
     copy_directory,
     detect_license,
     hash_directory,
     hash_normalized_content,
+    list_trash_entries,
+    move_to_trash,
     read_json,
     remove_mount,
+    safe_remove_child,
 )
 from ..models import (
     DuplicateSkillError,
@@ -42,6 +48,8 @@ from ..models import (
 )
 from ..paths import WorkspacePaths, is_protected_meta_skill
 from ..templates import (
+    default_lab_config,
+    default_profiles_config,
     render_analysis_template,
     render_eval_cases_template,
     render_new_skill_md,
@@ -357,7 +365,61 @@ def import_local(
     )
 
 
-def _download_github_zip(repo_url: str, dest: Path, ref: str | None = None) -> tuple[str, str]:
+def _github_api_headers() -> dict[str, str]:
+    headers = {
+        "User-Agent": "skill-lab/0.1",
+        "Accept": "application/vnd.github+json",
+    }
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token.strip()}"
+    return headers
+
+
+def _fetch_github_head_commit(owner: str, repo: str, ref: str | None = None) -> tuple[str | None, str]:
+    """Pure-Python GitHub REST probe for default branch & HEAD commit SHA (zero-Git support)."""
+    api_base = os.environ.get("SKILL_LAB_GITHUB_API_BASE", "https://api.github.com").rstrip("/")
+    headers = _github_api_headers()
+    target_ref = ref
+    try:
+        if not target_ref:
+            req_repo = urllib.request.Request(f"{api_base}/repos/{owner}/{repo}", headers=headers)
+            with urllib.request.urlopen(req_repo, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if isinstance(data, dict) and data.get("default_branch"):
+                target_ref = str(data["default_branch"])
+        if target_ref:
+            req_commit = urllib.request.Request(
+                f"{api_base}/repos/{owner}/{repo}/commits/{target_ref}", headers=headers
+            )
+            with urllib.request.urlopen(req_commit, timeout=8) as resp:
+                cdata = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if isinstance(cdata, dict) and cdata.get("sha"):
+                return (target_ref, str(cdata["sha"]))
+    except Exception:
+        return (target_ref, "")
+    return (target_ref, "")
+
+
+def _resolve_github_archive_base(ws: WorkspacePaths | None = None) -> str:
+    env_base = os.environ.get("SKILL_LAB_GITHUB_ARCHIVE_BASE")
+    if env_base:
+        return env_base.rstrip("/")
+    if ws is not None:
+        cfg = read_json(ws.lab_config, default_lab_config()) or default_lab_config()
+        cfg_base = str(cfg.get("github_archive_base") or "").strip()
+        if cfg_base:
+            return cfg_base.rstrip("/")
+    return "https://github.com"
+
+
+def _download_github_zip(
+    repo_url: str,
+    dest: Path,
+    ref: str | None = None,
+    *,
+    ws: WorkspacePaths | None = None,
+) -> tuple[str, str]:
     """Zero-Git fallback: download GitHub repo archive ZIP via stdlib urllib + zipfile."""
     owner, repo = _extract_github_owner_repo(repo_url)
     if not owner or not repo:
@@ -365,8 +427,18 @@ def _download_github_zip(repo_url: str, dest: Path, ref: str | None = None) -> t
             f"Git is not installed and `{repo_url}` is not a standard GitHub URL for ZIP fallback. "
             "Install Git or download the repo as a .zip and run `skill-lab import-local <file.zip>`."
         )
-    archive_base = os.environ.get("SKILL_LAB_GITHUB_ARCHIVE_BASE", "https://github.com").rstrip("/")
-    candidate_refs = [ref] if ref else ["main", "master"]
+    archive_base = _resolve_github_archive_base(ws)
+
+    # Probe real default branch & commit SHA via GitHub REST API when using default GitHub or explicit API base
+    api_ref: str | None = None
+    api_commit = ""
+    if os.environ.get("SKILL_LAB_GITHUB_API_BASE") or archive_base == "https://github.com":
+        api_ref, api_commit = _fetch_github_head_commit(owner, repo, ref=ref)
+
+    candidate_refs: list[str] = []
+    for cand in (ref, api_ref, "main", "master"):
+        if cand and cand not in candidate_refs:
+            candidate_refs.append(cand)
     last_err: Exception | None = None
 
     with tempfile.TemporaryDirectory(prefix="skill_lab_ghzip_") as tmp:
@@ -379,21 +451,31 @@ def _download_github_zip(repo_url: str, dest: Path, ref: str | None = None) -> t
                     zip_file.write_bytes(resp.read())
                 extracted = _safe_extract_zip(zip_file, Path(tmp) / "extracted")
                 copy_directory(extracted, dest)
-                return (cand_ref, "")
+                matched_commit = api_commit if (api_commit and (cand_ref == api_ref or cand_ref == ref)) else ""
+                return (cand_ref, matched_commit)
             except Exception as exc:
                 last_err = exc
                 continue
-    raise SkillLabError(f"Failed to download GitHub ZIP archive for {repo_url}: {last_err}")
+    raise SkillLabError(
+        f"Failed to download GitHub ZIP archive for {repo_url}: {last_err}. "
+        "如在受限网络环境下，可在 config/lab.json 配置 github_archive_base 镜像或直接下载 .zip 后用 import-local 导入。"
+    )
 
 
-def _git_clone_shallow(repo_url: str, dest: Path, ref: str | None = None) -> tuple[str, str]:
-    has_git = shutil.which("git") is not None
+def _git_clone_shallow(
+    repo_url: str,
+    dest: Path,
+    ref: str | None = None,
+    *,
+    ws: WorkspacePaths | None = None,
+) -> tuple[str, str]:
+    git_bin = shutil.which("git")
     owner, repo = _extract_github_owner_repo(repo_url)
 
-    if not has_git:
-        return _download_github_zip(repo_url, dest, ref=ref)
+    if not git_bin:
+        return _download_github_zip(repo_url, dest, ref=ref, ws=ws)
 
-    cmd = ["git", "clone", "--depth", "1"]
+    cmd = [git_bin, "clone", "--depth", "1"]
     if ref:
         cmd.extend(["--branch", ref])
     cmd.extend([repo_url, str(dest)])
@@ -401,18 +483,18 @@ def _git_clone_shallow(repo_url: str, dest: Path, ref: str | None = None) -> tup
     if proc.returncode != 0:
         if owner and repo:
             try:
-                return _download_github_zip(repo_url, dest, ref=ref)
+                return _download_github_zip(repo_url, dest, ref=ref, ws=ws)
             except SkillLabError:
                 pass
         raise SkillLabError(f"git clone failed for {repo_url}: {(proc.stderr or proc.stdout).strip()}")
 
     commit_proc = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=str(dest), capture_output=True, text=True, encoding="utf-8", errors="replace"
+        [git_bin, "rev-parse", "HEAD"], cwd=str(dest), capture_output=True, text=True, encoding="utf-8", errors="replace"
     )
     commit = commit_proc.stdout.strip() if commit_proc.returncode == 0 else ""
 
     branch_proc = subprocess.run(
-        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        [git_bin, "rev-parse", "--abbrev-ref", "HEAD"],
         cwd=str(dest),
         capture_output=True,
         text=True,
@@ -427,7 +509,7 @@ def scan_git(ws: WorkspacePaths, repo_url: str, *, ref: str | None = None) -> di
     """Shallow-clone a git repo into a temp dir and preview all candidate skills before importing."""
     with tempfile.TemporaryDirectory(prefix="skill_lab_scan_") as tmp:
         clone_dir = (Path(tmp) / "repo").resolve()
-        actual_ref, commit = _git_clone_shallow(repo_url, clone_dir, ref=ref)
+        actual_ref, commit = _git_clone_shallow(repo_url, clone_dir, ref=ref, ws=ws)
         skill_dirs = _find_skill_dirs_in_tree(clone_dir)
         candidates: list[dict[str, Any]] = []
         for sdir in skill_dirs:
@@ -471,7 +553,7 @@ def import_git(
     owner, repo = _extract_github_owner_repo(repo_url)
     with tempfile.TemporaryDirectory(prefix="skill_lab_git_") as tmp:
         clone_dir = (Path(tmp) / "repo").resolve()
-        actual_ref, commit = _git_clone_shallow(repo_url, clone_dir, ref=ref)
+        actual_ref, commit = _git_clone_shallow(repo_url, clone_dir, ref=ref, ws=ws)
 
         targets: list[Path] = []
         if subpath:
@@ -560,13 +642,19 @@ def parse_url_source(url: str) -> dict[str, Any]:
     m_blob = re.match(r"^https?://github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$", cleaned, re.IGNORECASE)
     if m_blob:
         owner, repo, ref, file_path = m_blob.groups()
+        norm_fp = file_path.strip("/")
+        is_skill_md = norm_fp.lower() == "skill.md" or norm_fp.lower().endswith("/skill.md")
+        parent_subpath = norm_fp.rsplit("/", 1)[0] if "/" in norm_fp else ""
         return {
             "kind": "github_blob",
             "owner": owner,
             "repo": repo,
+            "repo_url": f"https://github.com/{owner}/{repo}.git",
             "ref": ref,
-            "file_path": file_path,
-            "raw_url": f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{file_path}",
+            "file_path": norm_fp,
+            "parent_subpath": parent_subpath,
+            "is_skill_md": is_skill_md,
+            "raw_url": f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{norm_fp}",
             "original_url": cleaned,
         }
 
@@ -607,6 +695,27 @@ def import_url(
     if kind == "github_repo":
         return import_git(ws, parsed["repo_url"], skill_id=skill_id, category=category, force=force)
 
+    fallback_warning: str | None = None
+    if kind == "github_blob" and parsed.get("is_skill_md"):
+        # Capture the entire parent directory (preserving scripts/ and references/) instead of only SKILL.md
+        try:
+            return import_git(
+                ws,
+                parsed["repo_url"],
+                subpath=parsed.get("parent_subpath") or None,
+                ref=parsed.get("ref") or None,
+                skill_id=skill_id,
+                category=category,
+                force=force,
+            )
+        except DuplicateSkillError:
+            raise
+        except SkillLabError as exc:
+            fallback_warning = (
+                f"Full directory fetch for GitHub SKILL.md failed ({exc.message}); "
+                "fell back to single SKILL.md download (sibling scripts/references may be missing)."
+            )
+
     raw_url = parsed["raw_url"]
     with tempfile.TemporaryDirectory(prefix="skill_lab_url_") as tmp:
         skill_dir = Path(tmp) / "skill"
@@ -622,7 +731,7 @@ def import_url(
         fallback_name = Path(urlparse(raw_url).path).parent.name or "imported-skill"
         if fallback_name in ("", "/"):
             fallback_name = "imported-skill"
-        return _import_from_prepared_dir(
+        res = _import_from_prepared_dir(
             ws,
             skill_dir,
             source={
@@ -636,6 +745,9 @@ def import_url(
             category=category,
             force=force,
         )
+        if fallback_warning:
+            res["warning"] = fallback_warning
+        return res
 
 
 def import_npx(
@@ -647,6 +759,12 @@ def import_npx(
     force: bool = False,
 ) -> dict[str, Any]:
     """Run `npx skills add <pkg> -y` in an isolated sandbox and capture installed skill directories via diff."""
+    npx_bin = shutil.which("npx") or shutil.which("npx.cmd")
+    if not npx_bin:
+        raise SkillLabError(
+            "未检测到 `npx`（需要安装 Node.js 才能运行 `import-npx`）。"
+            "你可以先安装 Node.js，或直接把 GitHub 仓库链接粘贴给 `import-url` / `import-git`（无需 Node.js 和 Git）。"
+        )
     with tempfile.TemporaryDirectory(prefix="skill_lab_npx_") as tmp:
         sandbox = Path(tmp)
         skills_root = sandbox / ".agents" / "skills"
@@ -654,7 +772,7 @@ def import_npx(
         before = set(p.name for p in skills_root.iterdir() if p.is_dir())
 
         proc = subprocess.run(
-            ["npx", "--yes", "skills", "add", package_spec, "-y"],
+            [npx_bin, "--yes", "skills", "add", package_spec, "-y"],
             cwd=str(sandbox),
             capture_output=True,
             text=True,
@@ -724,6 +842,42 @@ def ingest_skills(
 
     imported: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
+    registered_deployments: int = 0
+    deployments_state = read_json(ws.deployments_json, {"deployments": []}) or {"deployments": []}
+    deployments_list: list[dict[str, Any]] = list(deployments_state.get("deployments") or [])
+    deployments_dirty = False
+
+    def _register_existing_deployment(sid: str, disk_dir: Path) -> None:
+        nonlocal deployments_dirty, registered_deployments
+        if not target_alias:
+            return
+        dst_str = str(disk_dir.resolve())
+        already = any(
+            d.get("skill_id") == sid and d.get("target_alias") == target_alias and d.get("target_path") == dst_str
+            for d in deployments_list
+        )
+        if already:
+            return
+        cur_hash = hash_directory(disk_dir)
+        deployments_list.append(
+            {
+                "skill_id": sid,
+                "target_alias": target_alias,
+                "target_path": dst_str,
+                "variant": "upstream",
+                "mode": "copy",
+                "local_only": False,
+                "git_excluded": False,
+                "trial": False,
+                "source_hash": cur_hash,
+                "deployed_hash": cur_hash,
+                "deployed_at": now_iso(),
+                "ingested": True,
+            }
+        )
+        deployments_dirty = True
+        registered_deployments += 1
+
     for root in scan_dirs:
         if not root.exists():
             continue
@@ -738,15 +892,43 @@ def ingest_skills(
                 res = import_local(ws, child, force=force)
                 imported.append(res)
                 if clean_source or is_workspace_agents:
-                    remove_mount(child)
+                    move_to_trash(
+                        ws.trash_dir,
+                        child,
+                        allowed_parent=root,
+                        action="ingest-clean",
+                        skill_id=res["id"],
+                        metadata={"ingested_from": str(child)},
+                    )
+                elif target_alias:
+                    _register_existing_deployment(res["id"], child)
             except DuplicateSkillError as exc:
-                skipped.append({"path": str(child), "reason": f"duplicate_of:{exc.details.get('duplicate_of')}"})
+                dup_id = exc.details.get("duplicate_of")
+                skipped.append({"path": str(child), "reason": f"duplicate_of:{dup_id}"})
                 if is_workspace_agents:
-                    remove_mount(child)
+                    move_to_trash(
+                        ws.trash_dir,
+                        child,
+                        allowed_parent=root,
+                        action="ingest-dup-clean",
+                        skill_id=str(dup_id or child.name),
+                        metadata={"ingested_from": str(child)},
+                    )
+                elif target_alias and dup_id:
+                    _register_existing_deployment(str(dup_id), child)
             except SkillLabError as exc:
                 skipped.append({"path": str(child), "reason": exc.message})
 
-    return {"imported_count": len(imported), "imported": imported, "skipped": skipped}
+    if deployments_dirty:
+        atomic_write_json(ws.deployments_json, {"deployments": deployments_list})
+        rebuild_index(ws)
+
+    return {
+        "imported_count": len(imported),
+        "imported": imported,
+        "skipped": skipped,
+        "registered_deployments": registered_deployments,
+    }
 
 
 def create_new_skill(
@@ -776,10 +958,11 @@ def create_new_skill(
 
 
 def check_updates(ws: WorkspacePaths, *, skill_id: str | None = None) -> dict[str, Any]:
-    """Fast remote commit check via `git ls-remote` without cloning repositories."""
+    """Fast remote commit check via `git ls-remote` (or GitHub REST API when Git is unavailable)."""
     metas = [_load_meta_or_raise(ws, skill_id)] if skill_id else load_all_metas(ws)
     checked: list[dict[str, Any]] = []
     updates_available: list[dict[str, Any]] = []
+    git_bin = shutil.which("git")
 
     for meta in metas:
         src = meta.get("source") or {}
@@ -788,27 +971,41 @@ def check_updates(ws: WorkspacePaths, *, skill_id: str | None = None) -> dict[st
         url = src["url"]
         ref = src.get("ref") or "HEAD"
         local_commit = src.get("commit", "")
-        proc = subprocess.run(
-            ["git", "ls-remote", url, ref],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if proc.returncode != 0 or not proc.stdout.strip():
-            # Fallback to HEAD
+        remote_commit = ""
+        err_msg: str | None = None
+
+        if git_bin:
             proc = subprocess.run(
-                ["git", "ls-remote", url, "HEAD"],
+                [git_bin, "ls-remote", url, ref],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
             )
-        remote_commit = ""
-        if proc.returncode == 0 and proc.stdout.strip():
-            remote_commit = proc.stdout.strip().splitlines()[0].split()[0]
+            if proc.returncode != 0 or not proc.stdout.strip():
+                proc = subprocess.run(
+                    [git_bin, "ls-remote", url, "HEAD"],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+            if proc.returncode == 0 and proc.stdout.strip():
+                remote_commit = proc.stdout.strip().splitlines()[0].split()[0]
+            else:
+                err_msg = proc.stderr.strip() or "Unable to query remote via git ls-remote"
+        else:
+            owner, repo = _extract_github_owner_repo(url)
+            if owner and repo:
+                api_ref = None if ref == "HEAD" else ref
+                _resolved_ref, remote_commit = _fetch_github_head_commit(owner, repo, ref=api_ref)
+                if not remote_commit:
+                    err_msg = "Unable to query GitHub API for latest commit (check network or GITHUB_TOKEN)."
+            else:
+                err_msg = "Git is not installed and source URL is not a GitHub repository."
 
         has_update = bool(remote_commit and local_commit and remote_commit != local_commit)
+        baseline_unknown = bool(remote_commit and not local_commit)
         entry = {
             "id": meta["id"],
             "url": url,
@@ -816,7 +1013,8 @@ def check_updates(ws: WorkspacePaths, *, skill_id: str | None = None) -> dict[st
             "local_commit": local_commit,
             "remote_commit": remote_commit,
             "has_update": has_update,
-            "error": None if remote_commit else (proc.stderr.strip() or "Unable to query remote"),
+            "baseline_unknown": baseline_unknown,
+            "error": None if remote_commit else err_msg,
         }
         checked.append(entry)
         if has_update:
@@ -846,7 +1044,7 @@ def update_upstream(ws: WorkspacePaths, skill_id: str) -> dict[str, Any]:
         new_commit = src.get("commit", "")
         if stype == "git":
             clone_dir = (tmp_path / "repo").resolve()
-            ref, new_commit = _git_clone_shallow(src["url"], clone_dir, ref=src.get("ref") or None)
+            ref, new_commit = _git_clone_shallow(src["url"], clone_dir, ref=src.get("ref") or None, ws=ws)
             subpath = src.get("subpath") or ""
             new_src = (clone_dir / subpath).resolve() if subpath else clone_dir
             if not (new_src / "SKILL.md").is_file():
@@ -902,8 +1100,9 @@ def update_upstream(ws: WorkspacePaths, skill_id: str) -> dict[str, Any]:
 
 
 def prune_rejected(ws: WorkspacePaths, *, dry_run: bool = False) -> dict[str, Any]:
-    """Remove upstream/ source payloads of rejected skills while preserving meta.json fingerprints and reports."""
+    """Conservatively move upstream/ source payloads of rejected skills into vault/.trash/ while preserving meta & reports."""
     pruned_ids: list[str] = []
+    trashed_ids: list[str] = []
     freed_bytes = 0
 
     for meta in load_all_metas(ws):
@@ -913,11 +1112,19 @@ def prune_rejected(ws: WorkspacePaths, *, dry_run: bool = False) -> dict[str, An
         up_dir = ws.skill_variant_dir(sid, "upstream")
         if not up_dir.exists():
             continue
-        size = sum(p.stat().st_size for p in up_dir.rglob("*") if p.is_file())
+        size = compute_path_size(up_dir)
         freed_bytes += size
         pruned_ids.append(sid)
         if not dry_run:
-            remove_mount(up_dir)
+            t = move_to_trash(
+                ws.trash_dir,
+                up_dir,
+                allowed_parent=ws.skill_dir(sid),
+                action="prune-rejected",
+                skill_id=sid,
+                metadata={"variant": "upstream"},
+            )
+            trashed_ids.append(t["trash_id"])
             meta["pruned"] = True
             _save_meta(ws, sid, meta)
 
@@ -927,7 +1134,297 @@ def prune_rejected(ws: WorkspacePaths, *, dry_run: bool = False) -> dict[str, An
         "dry_run": dry_run,
         "pruned_count": len(pruned_ids),
         "pruned_ids": pruned_ids,
+        "trashed": trashed_ids,
         "freed_bytes": freed_bytes,
+    }
+
+
+def delete_skill(
+    ws: WorkspacePaths,
+    skill_id: str,
+    *,
+    confirm_name: str | None = None,
+    force_unlock: bool = False,
+    purge: bool = False,
+) -> dict[str, Any]:
+    """Ultra-defensive skill deletion: dry-run preview by default, exact ID confirmation, hard locks, and .trash/ soft-delete.
+
+    NEVER removes externally deployed directories (global or project copies).
+    """
+    if is_protected_meta_skill(skill_id):
+        raise SkillLabError(f"拒绝删除内置保护元 Skill：`{skill_id}`。")
+
+    meta = _load_meta_or_raise(ws, skill_id)
+    skill_dir = ws.skill_dir(skill_id)
+    size_bytes = compute_path_size(skill_dir)
+
+    active_state = read_json(ws.active_json, {"active": {}}) or {"active": {}}
+    active_map: dict[str, Any] = dict(active_state.get("active") or {})
+    is_active = skill_id in active_map
+
+    deps_state = read_json(ws.deployments_json, {"deployments": []}) or {"deployments": []}
+    deployments = [d for d in (deps_state.get("deployments") or []) if d.get("skill_id") == skill_id]
+    deployed_targets = sorted({str(d.get("target_alias", "")) for d in deployments if d.get("target_alias")})
+
+    profiles_cfg = (read_json(ws.profiles_config, default_profiles_config()) or default_profiles_config()).get("profiles") or {}
+    ref_profiles = sorted(
+        pname for pname, pcfg in profiles_cfg.items() if skill_id in (pcfg.get("include") or [])
+    )
+
+    ref_skills: list[dict[str, str]] = []
+    for other in load_all_metas(ws):
+        if other["id"] == skill_id:
+            continue
+        cur = other.get("curation") or {}
+        if cur.get("superseded_by") == skill_id:
+            ref_skills.append({"skill_id": other["id"], "field": "superseded_by"})
+        if skill_id in (cur.get("supersedes") or []):
+            ref_skills.append({"skill_id": other["id"], "field": "supersedes"})
+        if skill_id in (cur.get("pairs_with") or []):
+            ref_skills.append({"skill_id": other["id"], "field": "pairs_with"})
+        if skill_id in (cur.get("conflicts_with") or []):
+            ref_skills.append({"skill_id": other["id"], "field": "conflicts_with"})
+
+    pinned = bool(meta.get("pinned", False))
+    has_custom = bool(meta.get("has_custom", False)) or ws.skill_variant_dir(skill_id, "custom").exists()
+
+    blockers: list[str] = []
+    if pinned:
+        blockers.append(f"`{skill_id}` 是⭐主力星标 Skill，请先取消星标（`meta {skill_id} --unpin`）或显式传 `--force-unlock`。")
+    if has_custom:
+        blockers.append(f"`{skill_id}` 包含本地 `custom/` 微调心血，请确认后再传 `--force-unlock`。")
+    if deployed_targets:
+        blockers.append(
+            f"`{skill_id}` 仍处于外部已部署状态（{', '.join(deployed_targets)}）。请先逐一 `undeploy` 卸载"
+            "——为防误删，delete 绝不会自动删除任何外部目录里的副本。"
+        )
+
+    impact = {
+        "skill_id": skill_id,
+        "skill_dir": str(skill_dir),
+        "size_bytes": size_bytes,
+        "pinned": pinned,
+        "has_custom": has_custom,
+        "is_active": is_active,
+        "deployed_targets": deployed_targets,
+        "referenced_by_profiles": ref_profiles,
+        "referenced_by_skills": ref_skills,
+    }
+
+    # 1. Dry-run preview when confirm_name is omitted
+    if confirm_name is None:
+        return {
+            "dry_run": True,
+            "deleted": False,
+            "skill_id": skill_id,
+            "requires_exact_confirm": skill_id,
+            "blockers": blockers,
+            "impact": impact,
+            "hint": (
+                f"仅预览影响清单，未删除任何文件。确认将该 Skill 移入回收站 vault/.trash/（可随时 restore 还原），"
+                f"请执行 `delete {skill_id} --confirm {skill_id}`"
+                + (" --force-unlock" if blockers else "")
+                + "。"
+            ),
+        }
+
+    # 2. Exact skill ID verification
+    if confirm_name != skill_id:
+        raise SkillLabError(
+            f"确认名称不匹配：为防手滑误删，必须精确输入 `{skill_id}`，实际收到 `{confirm_name}`。未删除任何文件。"
+        )
+
+    # 3. High-value asset hard locks
+    if blockers and not force_unlock:
+        raise SkillLabError(
+            "触发高价值资产防误删硬锁，已中止删除：\n- " + "\n- ".join(blockers) + "\n未删除任何文件。"
+        )
+
+    # 4. Safely unmount local trial activation (only inside workspace .agents/skills/)
+    if is_active:
+        mount_path = ws.agents_skills_dir / skill_id
+        if mount_path.exists() or mount_path.is_symlink():
+            safe_remove_child(mount_path, ws.agents_skills_dir)
+        active_map.pop(skill_id, None)
+        active_state["active"] = active_map
+        atomic_write_json(ws.active_json, active_state)
+
+    # 5. Clean dangling curation cross-references (saved in trash manifest for restore)
+    for ref in ref_skills:
+        other_id = ref["skill_id"]
+        other_meta = _load_meta_or_raise(ws, other_id)
+        cur = other_meta.setdefault("curation", {})
+        field = ref["field"]
+        if field == "superseded_by" and cur.get("superseded_by") == skill_id:
+            cur["superseded_by"] = None
+        elif field in ("supersedes", "pairs_with", "conflicts_with"):
+            cur[field] = [x for x in (cur.get(field) or []) if x != skill_id]
+        _save_meta(ws, other_id, other_meta)
+
+    # 6. Soft-delete to vault/.trash/ by default; permanent purge only when explicitly requested
+    trash_id: str | None = None
+    if purge:
+        safe_remove_child(skill_dir, ws.library_dir)
+    else:
+        manifest = move_to_trash(
+            ws.trash_dir,
+            skill_dir,
+            allowed_parent=ws.library_dir,
+            action="delete",
+            skill_id=skill_id,
+            metadata={"cleaned_refs": ref_skills, "had_deployed_targets": deployed_targets},
+        )
+        trash_id = manifest["trash_id"]
+
+    rebuild_index(ws)
+    return {
+        "dry_run": False,
+        "deleted": True,
+        "purged": bool(purge),
+        "skill_id": skill_id,
+        "trash_id": trash_id,
+        "unmounted_trial": is_active,
+        "untouched_external_targets": deployed_targets,
+        "cleaned_references": len(ref_skills),
+        "restore_hint": (
+            f"已安全移入回收站（{trash_id}），可随时执行 `trash restore {trash_id}` 一键完整恢复。"
+            if trash_id
+            else "已按 --purge 永久清除（无法恢复）。"
+        ),
+    }
+
+
+def trash_list(ws: WorkspacePaths) -> dict[str, Any]:
+    entries = list_trash_entries(ws.trash_dir)
+    total_bytes = sum(int(e.get("size_bytes", 0) or 0) for e in entries)
+    return {
+        "count": len(entries),
+        "total_bytes": total_bytes,
+        "trash_dir": str(ws.trash_dir),
+        "entries": entries,
+    }
+
+
+def restore_from_trash(ws: WorkspacePaths, trash_id: str) -> dict[str, Any]:
+    """Restore a soft-deleted skill, pruned upstream, reset custom/base, undeployed copy, or profile snapshot."""
+    if not trash_id or "/" in trash_id or "\\" in trash_id or trash_id in (".", ".."):
+        raise SkillLabError(f"Invalid trash_id: {trash_id}")
+    entry_dir = assert_safe_child_dir(ws.trash_dir / trash_id, ws.trash_dir)
+    manifest_file = entry_dir / "manifest.json"
+    if not manifest_file.is_file():
+        raise SkillLabError(f"Trash entry not found: `{trash_id}`. Run `trash list` to inspect available items.")
+    manifest = read_json(manifest_file)
+    if not isinstance(manifest, dict):
+        raise SkillLabError(f"Corrupted trash manifest: `{trash_id}`.")
+
+    action = str(manifest.get("action", ""))
+    sid = str(manifest.get("skill_id", ""))
+    orig_path = Path(str(manifest.get("original_path", "")))
+    payload_dir = entry_dir / "payload"
+    is_file = bool(manifest.get("is_file", False))
+
+    if manifest.get("was_link_mount"):
+        raise SkillLabError(
+            f"Trash entry `{trash_id}` was a symlink/junction pointing to `{manifest.get('link_target')}`; "
+            "re-run activate/deploy to re-link cleanly."
+        )
+
+    if orig_path.exists():
+        raise SkillLabError(
+            f"拒绝覆盖恢复：原路径已存在 `{orig_path}`。请先移走或备份当前文件后再执行 restore。"
+        )
+
+    if is_file:
+        src_file = payload_dir / str(manifest.get("file_name", orig_path.name))
+        if not src_file.is_file():
+            raise SkillLabError(f"Trash payload file missing for `{trash_id}`.")
+        orig_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_file, orig_path)
+    else:
+        if not payload_dir.is_dir():
+            raise SkillLabError(f"Trash payload directory missing for `{trash_id}`.")
+        orig_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(payload_dir, orig_path, symlinks=True)
+
+    # Restore state metadata according to action type
+    if action == "delete":
+        cleaned_refs = (manifest.get("metadata") or {}).get("cleaned_refs") or []
+        for ref in cleaned_refs:
+            other_id = ref.get("skill_id")
+            if not other_id or not ws.skill_meta(other_id).is_file():
+                continue
+            other_meta = _load_meta_or_raise(ws, other_id)
+            cur = other_meta.setdefault("curation", {})
+            field = ref.get("field")
+            if field == "superseded_by" and not cur.get("superseded_by"):
+                cur["superseded_by"] = sid
+            elif field in ("supersedes", "pairs_with", "conflicts_with"):
+                vals = list(cur.get(field) or [])
+                if sid not in vals:
+                    vals.append(sid)
+                cur[field] = sorted(vals)
+            _save_meta(ws, other_id, other_meta)
+    elif action == "prune-rejected" and ws.skill_meta(sid).is_file():
+        meta = _load_meta_or_raise(ws, sid)
+        meta["pruned"] = False
+        _save_meta(ws, sid, meta)
+    elif action == "reset-custom" and ws.skill_meta(sid).is_file():
+        meta = _load_meta_or_raise(ws, sid)
+        insp = inspect_variant_dir(ws, orig_path)
+        meta["has_custom"] = True
+        meta["active_variant"] = "custom"
+        meta["fingerprints"]["custom_hash"] = insp["dir_hash"]
+        meta["metrics"]["custom"] = insp["metrics"]
+        meta["environment"]["custom"] = insp["environment"]
+        meta["security"]["custom"] = insp["security"]
+        _save_meta(ws, sid, meta)
+
+    # Remove trash entry ONLY AFTER restoration succeeded
+    safe_remove_child(entry_dir, ws.trash_dir)
+    rebuild_index(ws)
+    return {
+        "restored": True,
+        "trash_id": trash_id,
+        "action": action,
+        "skill_id": sid,
+        "restored_to": str(orig_path),
+    }
+
+
+def empty_trash(ws: WorkspacePaths, *, confirm_token: str | None = None) -> dict[str, Any]:
+    """Dry-run preview by default; permanently empties vault/.trash/ ONLY with exact `--confirm EMPTY-TRASH`."""
+    entries = list_trash_entries(ws.trash_dir)
+    total_bytes = sum(int(e.get("size_bytes", 0) or 0) for e in entries)
+
+    if confirm_token is None:
+        return {
+            "dry_run": True,
+            "emptied": False,
+            "count": len(entries),
+            "total_bytes": total_bytes,
+            "entry_ids": [e["trash_id"] for e in entries],
+            "hint": (
+                "仅预览回收站内容，未删除任何文件。确认永久清空不可恢复，请执行 `trash empty --confirm EMPTY-TRASH`。"
+            ),
+        }
+
+    if confirm_token != "EMPTY-TRASH":
+        raise SkillLabError(
+            f"确认口令不匹配：永久清空回收站必须精确输入 `--confirm EMPTY-TRASH`，实际收到 `{confirm_token}`。未删除任何文件。"
+        )
+
+    removed_ids: list[str] = []
+    for e in entries:
+        edir = Path(e["trash_dir"])
+        safe_remove_child(edir, ws.trash_dir)
+        removed_ids.append(e["trash_id"])
+
+    return {
+        "dry_run": False,
+        "emptied": True,
+        "removed_count": len(removed_ids),
+        "freed_bytes": total_bytes,
+        "removed_ids": removed_ids,
     }
 
 
@@ -1135,16 +1632,37 @@ def get_skill_detail(ws: WorkspacePaths, skill_id: str) -> dict[str, Any]:
     }
 
 
-def export_catalog_brief(ws: WorkspacePaths, *, include_rejected: bool = False) -> dict[str, Any]:
-    """Return a compact, LLM-context-friendly capability digest of the vault for semantic ranking."""
+def export_catalog_brief(
+    ws: WorkspacePaths,
+    *,
+    include_rejected: bool = False,
+    category_prefix: str | None = None,
+    statuses: list[str] | None = None,
+    pinned_only: bool = False,
+    compact: bool = False,
+) -> dict[str, Any]:
+    """Return a compact, LLM-context-friendly capability digest of the vault with optional group/status filters."""
     metas = load_all_metas(ws)
     brief_items: list[dict[str, Any]] = []
     rejected_notes: list[dict[str, Any]] = []
+    category_counts: dict[str, int] = {}
+    status_filter = {s.strip().lower() for s in (statuses or []) if s.strip()}
 
     for m in metas:
         status = m.get("status", "inbox")
+        cat = m.get("category", "other/uncategorized")
+        grp = cat.split("/", 1)[0] if "/" in cat else "other"
+        if status != "rejected":
+            category_counts[grp] = category_counts.get(grp, 0) + 1
+
+        if category_prefix and not category_matches(cat, category_prefix):
+            continue
+        if pinned_only and not bool(m.get("pinned", False)):
+            continue
+
         v = m.get("active_variant", "upstream")
         sec = (m.get("security") or {}).get(v) or (m.get("security") or {}).get("upstream") or {}
+        env = (m.get("environment") or {}).get(v) or (m.get("environment") or {}).get("upstream") or {}
         metrics = (m.get("metrics") or {}).get(v) or (m.get("metrics") or {}).get("upstream") or {}
         curation = m.get("curation") or {}
 
@@ -1152,7 +1670,7 @@ def export_catalog_brief(ws: WorkspacePaths, *, include_rejected: bool = False) 
             rejected_notes.append(
                 {
                     "id": m["id"],
-                    "category": m.get("category"),
+                    "category": cat,
                     "summary": m.get("summary") or m.get("description", "")[:100],
                     "rejection_reason": curation.get("rejection_reason", ""),
                     "superseded_by": curation.get("superseded_by"),
@@ -1161,14 +1679,31 @@ def export_catalog_brief(ws: WorkspacePaths, *, include_rejected: bool = False) 
             if not include_rejected:
                 continue
 
-        brief_items.append(
-            {
+        if status_filter and status.lower() not in status_filter:
+            continue
+
+        if compact:
+            item: dict[str, Any] = {
                 "id": m["id"],
                 "pinned": bool(m.get("pinned", False)),
-                "category": m.get("category", "other/uncategorized"),
+                "category": cat,
+                "status": status,
+                "eval_level": m.get("eval_level", "L0"),
+                "language": env.get("language", "en"),
+                "overall_rating": (m.get("rating") or {}).get("overall"),
+                "summary": m.get("summary") or m.get("description", "")[:90],
+                "use_when": ((m.get("applicability") or {}).get("use_when") or [])[:3],
+                "avoid_when": ((m.get("applicability") or {}).get("avoid_when") or [])[:2],
+            }
+        else:
+            item = {
+                "id": m["id"],
+                "pinned": bool(m.get("pinned", False)),
+                "category": cat,
                 "status": status,
                 "eval_level": m.get("eval_level", "L0"),
                 "variant": v,
+                "language": env.get("language", "en"),
                 "overall_rating": (m.get("rating") or {}).get("overall"),
                 "risk_level": sec.get("risk_level", "low"),
                 "metadata_tokens": metrics.get("metadata_tokens", 0),
@@ -1180,13 +1715,23 @@ def export_catalog_brief(ws: WorkspacePaths, *, include_rejected: bool = False) 
                 "pairs_with": curation.get("pairs_with", []),
                 "conflicts_with": curation.get("conflicts_with", []),
             }
-        )
+        brief_items.append(item)
 
-    return {
+    payload = {
         "skill_count": len(brief_items),
+        "total_vault_active": sum(category_counts.values()),
+        "category_counts": category_counts,
+        "filters": {
+            "category": category_prefix,
+            "statuses": sorted(status_filter) if status_filter else [],
+            "pinned_only": pinned_only,
+            "compact": compact,
+        },
         "skills": brief_items,
         "rejected_pitfalls": rejected_notes,
     }
+    payload["estimated_tokens"] = estimate_tokens(json.dumps(payload, ensure_ascii=False))
+    return payload
 
 
 def import_text(
@@ -1247,6 +1792,7 @@ def backup_vault(ws: WorkspacePaths, *, output_path: str | Path | None = None) -
     excluded_rel_prefixes = (
         ".git/",
         ".skill-lab/",
+        ".trash/",
         "dist/",
         "playground/",
         "__pycache__/",
@@ -1289,7 +1835,7 @@ def backup_vault(ws: WorkspacePaths, *, output_path: str | Path | None = None) -
             dirnames[:] = sorted(
                 d
                 for d in dirnames
-                if d not in (".git", "__pycache__", ".venv", ".skill-lab", "dist")
+                if d not in (".git", "__pycache__", ".venv", ".skill-lab", ".trash", "dist")
                 and not (rel_prefix + d + "/").startswith(excluded_rel_prefixes)
             )
             for fname in sorted(filenames):

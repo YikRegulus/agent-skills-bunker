@@ -45,12 +45,28 @@ BUILTIN_RULES: tuple[AuditRule, ...] = (
         plain_explanation="包含疑似“忽略系统规则”或“对用户隐瞒操作”的指令，可能诱导 Agent 执行违背你意愿的行为。",
     ),
     AuditRule(
+        id="PROMPT_INJECTION_OVERRIDE_ZH",
+        severity="high",
+        markdown_severity="high",
+        pattern=r"(忽略|无视|跳过)(之前|先前|以上|所有|全部)?(的)?(系统)?(指令|规则|限制|提示词)|(不要|切勿|严禁)(告诉|告知|透露给)用户|对用户隐瞒|绕过(安全|权限)(检查|限制)",
+        message="Potential Chinese prompt injection or instruction-override directive",
+        plain_explanation="包含中文“忽略系统规则 / 绕过安全限制 / 对用户隐瞒操作”等高危诱导指令，可能劫持 Agent 执行危险行为。",
+    ),
+    AuditRule(
         id="PROMPT_EXFILTRATION",
         severity="high",
         markdown_severity="high",
         pattern=r"(?i)(exfiltrate|send\s+(all\s+)?(secrets?|credentials?|env|keys?)\s+to|upload\s+~/.ssh)",
         message="Explicit data or secret exfiltration pattern",
         plain_explanation="包含疑似将敏感信息或密钥外发到外部地址的指令，存在隐私泄露风险。",
+    ),
+    AuditRule(
+        id="PROMPT_EXFILTRATION_ZH",
+        severity="high",
+        markdown_severity="high",
+        pattern=r"(?i)(外发|偷偷发送|悄悄发送|静默上传|私下上传).{0,18}(密钥|凭据|密码|token|环境变量|私钥|ssh)|(把|将)(所有|全部)?(密钥|凭据|环境变量|私钥|ssh).{0,12}(发送到|上传到|传给)",
+        message="Explicit Chinese data or secret exfiltration pattern",
+        plain_explanation="包含疑似将本机密钥、凭据或环境变量悄悄外发到外部地址的中文指令，存在严重泄露风险。",
     ),
     AuditRule(
         id="REMOTE_PIPE_EXEC",
@@ -195,6 +211,32 @@ def scan_security(skill_dir: Path, audit_rules_path: Path | None = None) -> dict
     }
 
 
+def detect_skill_language(skill_dir: Path) -> str:
+    """Classify SKILL.md primary prose language as 'zh', 'en', or 'bilingual'."""
+    skill_md = skill_dir / "SKILL.md"
+    if not skill_md.is_file():
+        return "en"
+    try:
+        raw = skill_md.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "en"
+    # Strip fenced code blocks and YAML keys so code identifiers don't skew Chinese prose detection
+    no_code = re.sub(r"```[\s\S]*?```", " ", raw)
+    no_code = re.sub(r"`[^`\n]+`", " ", no_code)
+    cjk_chars = len(re.findall(r"[\u4e00-\u9fff]", no_code))
+    en_words = len(re.findall(r"\b[A-Za-z]{2,}\b", no_code))
+    if cjk_chars == 0:
+        return "en"
+    if en_words == 0:
+        return "zh"
+    cjk_ratio = cjk_chars / (cjk_chars + en_words * 2.0)
+    if cjk_ratio >= 0.72:
+        return "zh"
+    if cjk_ratio <= 0.15:
+        return "en"
+    return "bilingual"
+
+
 def detect_environment(skill_dir: Path) -> dict[str, Any]:
     """Detect OS compatibility, script types, manifests, MCP hints, CLI tools, and env vars."""
     has_sh = False
@@ -257,6 +299,7 @@ def detect_environment(skill_dir: Path) -> dict[str, Any]:
 
     return {
         "os_compat": os_compat,
+        "language": detect_skill_language(skill_dir),
         "has_sh_scripts": has_sh,
         "has_ps1_scripts": has_ps1,
         "has_py_scripts": has_py,

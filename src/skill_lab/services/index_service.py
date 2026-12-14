@@ -5,7 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..fs_utils import atomic_write_json, atomic_write_text, read_json
+from ..analyzer import compute_variant_metrics
+from ..auditor import detect_environment, scan_security
+from ..frontmatter import parse_skill_md
+from ..fs_utils import atomic_write_json, atomic_write_text, hash_directory, hash_normalized_content, read_json
 from ..models import now_iso
 from ..paths import WorkspacePaths
 from ..templates import default_categories_config, render_dashboard_html
@@ -117,9 +120,59 @@ def _active_variant_summary(
         "skill_md_tokens": int(m.get("skill_md_tokens", 0) or 0),
         "total_bundle_tokens": int(m.get("total_bundle_tokens", 0) or 0),
         "os_compat": e.get("os_compat", "cross_platform"),
+        "language": e.get("language", "en"),
         "license": source.get("license", "Unknown"),
         "source_type": source.get("type", "local"),
     }
+
+
+def _read_capped_text(path: Path, max_chars: int = 12000) -> str:
+    if not path.is_file():
+        return ""
+    try:
+        txt = path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+    if len(txt) > max_chars:
+        return txt[:max_chars] + "\n\n...（正文较长，已截断，完整内容请打开对应 Markdown 文件查看）"
+    return txt
+
+
+def _refresh_dirty_active_variant(ws: WorkspacePaths, meta: dict[str, Any]) -> dict[str, Any]:
+    """Lightweight dirty-hash check so manual edits to custom/ or upstream/ immediately refresh meta & dashboard."""
+    sid = meta.get("id")
+    if not sid:
+        return meta
+    v = meta.get("active_variant", "upstream")
+    if v not in ("upstream", "custom"):
+        return meta
+    vdir = ws.skill_variant_dir(sid, v)
+    if not vdir.exists():
+        return meta
+
+    cur_hash = hash_directory(vdir)
+    fp_key = "custom_hash" if v == "custom" else "upstream_hash"
+    fps = meta.setdefault("fingerprints", {})
+    env_map = meta.setdefault("environment", {})
+    v_env = env_map.get(v) or {}
+    needs_lang_backfill = "language" not in v_env
+
+    if fps.get(fp_key) == cur_hash and not needs_lang_backfill:
+        return meta
+
+    fps[fp_key] = cur_hash
+    if v == "upstream":
+        fps["upstream_content_hash"] = hash_normalized_content(vdir)
+    meta.setdefault("metrics", {})[v] = compute_variant_metrics(vdir)
+    meta.setdefault("environment", {})[v] = detect_environment(vdir)
+    meta.setdefault("security", {})[v] = scan_security(vdir, ws.audit_rules_config)
+    skill_md = vdir / "SKILL.md"
+    if skill_md.is_file():
+        fm = parse_skill_md(skill_md)
+        if fm.description:
+            meta["description"] = fm.description
+    atomic_write_json(ws.skill_meta(sid), meta)
+    return meta
 
 
 def _render_catalog_md(ws: WorkspacePaths, catalog: dict[str, Any]) -> str:
@@ -213,7 +266,7 @@ def _render_catalog_md(ws: WorkspacePaths, catalog: dict[str, Any]) -> str:
 
 
 def rebuild_index(ws: WorkspacePaths, *, generate_dashboard: bool = True) -> dict[str, Any]:
-    metas = load_all_metas(ws)
+    metas = [_refresh_dirty_active_variant(ws, m) for m in load_all_metas(ws)]
     comparisons = load_comparisons(ws)
     cat_cfg = read_json(ws.categories_config, default_categories_config()) or default_categories_config()
     group_labels = {g["id"]: g["label"] for g in cat_cfg.get("groups", [])}
@@ -261,7 +314,29 @@ def rebuild_index(ws: WorkspacePaths, *, generate_dashboard: bool = True) -> dic
         "comparison_count": len(comparisons),
     }
     if generate_dashboard:
-        atomic_write_text(ws.dashboard_html, render_dashboard_html(catalog))
+        # Attach capped Markdown previews strictly to the HTML dashboard payload (keeps catalog.json lean)
+        dash_skills: list[dict[str, Any]] = []
+        for s in skills:
+            sid = s["id"]
+            v = s.get("active_variant", "upstream")
+            vdir = ws.skill_variant_dir(sid, v)
+            if not vdir.exists():
+                vdir = ws.skill_variant_dir(sid, "upstream")
+            rdir = ws.skill_reports_dir(sid)
+            dash_skills.append(
+                {
+                    **s,
+                    "analysis_md": _read_capped_text(rdir / "analysis.md"),
+                    "trials_md": _read_capped_text(rdir / "trials.md"),
+                    "skill_md_preview": _read_capped_text(vdir / "SKILL.md"),
+                }
+            )
+        dash_comps: list[dict[str, Any]] = []
+        for c in comparisons:
+            cpath = ws.root / c["file"]
+            dash_comps.append({**c, "content_md": _read_capped_text(cpath, max_chars=18000)})
+        dash_payload = {**catalog, "skills": dash_skills, "comparisons": dash_comps}
+        atomic_write_text(ws.dashboard_html, render_dashboard_html(dash_payload))
         result["dashboard_html"] = str(ws.dashboard_html)
     return result
 

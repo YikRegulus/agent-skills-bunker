@@ -26,8 +26,9 @@ description: >-
   - 根据用户描述的项目定位、目标受众、核心业务/领域（如跨境电商运营、自媒体内容矩阵、个人理财知识库、SaaS 全栈研发等）——若用户提供了已有项目路径，可顺手只读查看其 `README.md` / `package.json` / `pyproject.toml` 快速识别技术栈与目录结构；
   - 将项目拆解为 **「常驻核心层（高频必装，控制常驻 Token、严防冲突）」** 与 **「按需阶段层（仅特定环节启用）」** 两层能力槽。
 
-## 步骤 2：全库语义精排（Private Vault First）
-- 运行 `skill-lab catalog-brief --json`（或 `python skill_lab.py catalog-brief --json`）一次性通览私有库能力画像（大规模 >150 可配合 `recommend "<子需求>" --stage --stack --json`）；
+## 步骤 2：全库语义精排（Private Vault First & 跨语种双向检索）
+- 运行 `skill-lab catalog-brief --json`（或 `python skill_lab.py catalog-brief --json`）一次性通览私有库能力画像（当库超过 150 个时，先看 `category_counts` 或用 `--category <大类> --compact` 分片拉取）；
+- 当需要调用离线初筛 `recommend "<原语言需求>"` 时，**务必顺手把需求关键词翻译成另一语种（中→英 / 英→中）传给 `--alt-query "<translated keywords>"`**，确保未翻译的纯英文 Skill 与中文自写 Skill 在同一尺度下公平召回且双语 `avoid_when` 同时生效！
 - **严格遵守 5 条精排原则**：
   1. 尊重 `applicability.avoid_when` 反向排除边界与已标记的 `conflicts_with` 互斥关系；
   2. 优先 `pinned` 主力与高证据等级（`[L3 实战验证]` > `[L2 沙箱实测]` > `[L1 仅静态分析，建议先试]` > `[L0 待看]`）；
@@ -43,4 +44,4 @@ description: >-
 ## 步骤 4：整队联合体检与一键落地
 - 对最终推荐的小队做语义冲突复核 + `collisions` / `budget`（估算常驻总 Token 与缺失 CLI 依赖）；
 - **单次任务场景**：给出直接可执行的 `activate` 或 `deploy` 命令；
-- **项目/领域长期配装场景**：主动建议将常驻核心包保存为 `config/profiles.json` 中的一个项目专属 Profile（如 `proj-<name>`），并给出 `target add` + `deploy-profile <profile> --to <project> [--local-only]` 一键整包落地命令，方便后续长期 `sync` 演进。
+- **项目/领域长期配装场景**：主动建议通过 `skill-lab profile create proj-<name> --include ...` 将常驻核心包沉淀为项目专属 Profile，并给出 `target add` + `deploy-profile <profile> --to <project> [--local-only]` 一键整包落地命令，方便后续长期 `sync` 演进。

@@ -13,11 +13,11 @@ description: >-
 ## 场景 A：单品双轨实测
 
 1. **选择试用轨道**：
-   - **独立/通用型 Skill**（写作、调研、生活规划、单文件代码）：执行 `skill-lab activate <id>`（提醒：部分 Agent 需新开会话或显式读取 `.agents/skills/<id>/SKILL.md` 生效），在 `playground/<id>-<date>/` 准备贴合样例；
-   - **复杂工程型 Skill**：引导使用 `skill-lab deploy <id> --to <project-target> --local-only --trial` 无痕灰度挂进真实项目（写入 `.git/info/exclude`，绝不污染团队 Git）。
-2. **锚定增量价值（Delta over Baseline）**：
-   - 结合 `reports/eval_cases.json` 测试正反例触发是否准确；
-   - 对比「不开 Skill 裸跑」vs「开启 Skill」的真实差异，重点识别废话率高、指导过时或平台不兼容等 `caveats`；
+   - **独立/通用型 Skill**（写作、调研、生活规划、单文件代码）：执行 `skill-lab activate <id>`，**务必用 1 句大白话提醒用户**：多数 AI 工具会缓存当前会话的 Skill 列表，若本对话未自动触发，请「新开一个对话」或让 AI 先读取刚挂载的 `SKILL.md`；在 `playground/<id>-<date>/` 准备贴合样例；
+   - **复杂工程型 Skill**：引导使用 `skill-lab deploy <id> --to <project-target> --local-only --trial` 无痕灰度挂进真实项目（写入 `.git/info/exclude`，绝不污染团队 Git），并提醒用户去打开对应项目文件夹使用。
+2. **锚定增量价值（Delta over Baseline）+ 双语实战必查**：
+   - 结合 `reports/eval_cases.json` 测试正反例触发是否准确，**特别是纯中文日常口语 vs 中英混输的跨语种触发灵敏度**；
+   - 对比「不开 Skill 裸跑」vs「开启 Skill」的真实差异，重点排查：① 是否容易被英文 Prompt 带偏**吐英文/翻译腔**；② 废话率、过时规则或平台不兼容；把这些真实短板记入 `caveats`（如英文原版好用但易漏触发/吐英文，建议交给 `lab-skill-customizer` 套一层「轻量双语壳」）；
 3. **沉淀实测结论**：
    - 写入 `library/<id>/reports/trials.md`；
    - 通过 `skill-lab meta <id>` 记录 **4 维评分（`safety` / `quality` / `reliability` / `cost` + `overall`，1~5 分）**、`caveats`、将 `eval_level` 升级为 `L2`（真实项目长期跑稳后升 `L3`）并更新最终状态（`adopted` / `customized` / `rejected` / `archived`）；
