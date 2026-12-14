@@ -20,6 +20,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Verify zero-install launcher
+        run: python skill_lab.py --version
       - name: Install package (editable)
         run: python -m pip install --no-build-isolation -e .
       - name: Run unit tests

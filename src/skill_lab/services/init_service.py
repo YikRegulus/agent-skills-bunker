@@ -135,7 +135,7 @@ def init_workspace(
     _write_if_missing_json(ws.active_json, {"active": {}})
     _write_if_missing_json(ws.deployments_json, {"deployments": []})
 
-    # Install 5 built-in lab-* management meta-skills
+    # Install 6 built-in lab-* management meta-skills
     for skill_name, skill_md in META_SKILLS.items():
         skill_file = ws.agents_skills_dir / skill_name / "SKILL.md"
         _write_if_missing_text(skill_file, skill_md)

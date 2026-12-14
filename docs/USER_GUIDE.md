@@ -89,11 +89,11 @@ skill-lab init D:\my-skill-vault --set-default --git
    │   ├── catalog.json         # 聚合总索引
    │   └── dashboard.html       # 单文件离线交互看板（双击浏览器即看！）
    ├── playground/              # 试用沙箱目录
-   └── .agents/skills/          # 常驻 5 个内置管理元 Skill（lab-*）
+   └── .agents/skills/          # 常驻 6 个内置管理元 Skill（lab-*）
    ```
 2. **自动探测本机 AI 工具**：自动识别你电脑上已安装的 `~/.agents/skills`、`~/.gemini/config/skills`（Antigravity）、`~/.claude/skills`、`~/.cursor/skills`、`~/.codex/skills`，写入 `config/targets.local.json`。
 3. **记住默认管理目录**：写入 `~/.skill-lab/config.json`，以后你在电脑**任意路径**敲 `skill-lab` 命令都会自动指向你的 `D:\my-skill-vault`。
-4. **装好 5 个内置 `lab-*` 管理元 Skill**：只要用 Agent 客户端打开 `D:\my-skill-vault`，即可进入“零命令行聊天模式”。
+4. **装好 6 个内置 `lab-*` 管理元 Skill**：只要用 Agent 客户端打开 `D:\my-skill-vault`，即可进入“零命令行聊天模式”。
 5. **支持多库随时切换**（例如同时管“个人私房库”和“公司团队库”）：
    ```powershell
    skill-lab workspace show                   # 查看当前激活和默认技能库
@@ -248,7 +248,7 @@ skill-lab ingest --from global-agents    # 逆向收编电脑里历史散落的 
 ### 2. 试用隔离与局部微调
 ```powershell
 skill-lab activate <id>                  # 仅挂载这个 skill 到 .agents/skills/ 开始试用
-skill-lab deactivate --all               # 测完一键卸载（自动保护 5 个 lab-* 元 Skill）
+skill-lab deactivate --all               # 测完一键卸载（自动保护 6 个 lab-* 元 Skill）
 
 skill-lab customize <id>                 # 派生 base/ + custom/ 开始局部微调
 skill-lab diff <id> --mode 3way          # 查看上游改动 vs 我的魔改真三方差异
