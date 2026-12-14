@@ -1,0 +1,305 @@
+# `skill-lab` 完整使用说明与从零到精通步骤演示
+
+无论你是**把 AI Agent 当作个人生活助手、职场办公助手的非程序岗用户**，还是**同时使用多款 AI 编程工具的软件开发者**，这份指南都会带你从 `git clone` 下载开始，一步步完成文件夹选择、初始化、安全排雷、试用横评、按需推荐与分发落地。
+
+---
+
+## 一、先选一种“大模型驱动模式”（两种全支持！）
+
+`skill-lab` 同时支持以下两种大模型工作模式，你可以只用模式一，也可以两者混用：
+
+| 对比项 | 模式一：宿主 Agent 原生模式（**强烈推荐非程序岗 & 日常首选**） | 模式二：独立 LLM API / 本地 Ollama 模式（**适合批处理 / 纯终端 / 未来 Web 端**） |
+| :--- | :--- | :--- |
+| **大模型从哪来？** | 直接复用你正在用的 **Antigravity / Claude Code / Cursor / Codex** 客户端自带模型 | 自己配置 API Key（DeepSeek / 通义千问 / OpenAI / Gemini / OpenRouter）或免费本地 **Ollama** |
+| **需要额外买 API Key 吗？** | **完全不需要！** 零配置、不交第二份钱 | 需要 API Key 或本地跑 Ollama（密钥仅存本地 `config/llm.local.json`，自动 gitignore） |
+| **需要背 CLI 命令吗？** | **完全不需要！** 用 Agent 打开你的技能库文件夹，直接说人话聊天即可 | 在终端直接运行 `skill-lab ai analyze / triage / compare / recommend` |
+| **最擅长场景** | 日常对话收录、沙箱深度试用、局部魔改调优、复杂需求交互式配队 | 一次对 20+ `inbox` 批量自动快筛、无 IDE 环境下快速分析和推荐 |
+
+---
+
+## 二、第 1 步：准备环境与从 Git 下载安装
+
+### 1. 检查前置环境
+打开终端（Windows 用 PowerShell，macOS / Linux 用 Terminal），确认已安装 Python 3.11+ 和 Git：
+
+```powershell
+python --version   # 需要 Python 3.11 及以上（推荐 3.12 / 3.13）
+git --version      # 用于拉取 GitHub 上的 Skill 仓库
+```
+
+*(可选：如果你希望直接通过 `skills.sh` 生态拉取 skill，建议同时安装 Node.js 以支持 `npx skills`。)*
+
+### 2. 下载开源工具仓库并安装
+`skill-lab` 零第三方 Python 依赖，安装非常快：
+
+```powershell
+# 1. 下载工具代码仓库（这里只放工具引擎代码，以后你的个人 Skill 存在另外的自选文件夹里）
+git clone <仓库地址> skill-lab
+cd skill-lab
+
+# 2. 本地可编辑安装（安装后全局任意目录都能直接用 skill-lab 命令）
+python -m pip install --no-build-isolation -e .
+
+# 3. 验证安装成功
+skill-lab --version
+# 预期输出：skill-lab 0.1.0
+```
+
+> **提示**：以后工具发布新版本时，只需回到这个 `skill-lab` 代码目录执行 `git pull`，你个人文件夹里的所有 Skill 和评测记录完全不受影响、零冲突！
+
+---
+
+## 三、第 2 步：初始化并选择你的个人 Skills 管理文件夹
+
+直接运行初始化向导：
+
+```powershell
+skill-lab init
+```
+
+终端会出现交互引导（以下是真实步骤演示）：
+
+```text
+Welcome to skill-lab! Let's choose a folder for your personal Skills vault.
+Skills vault folder [C:\Users\你的用户名\my-skill-lab]: D:\my-skill-vault
+Set as default workspace in ~/.skill-lab/config.json? [Y/n]: Y
+Initialize a standalone Git repo in this vault for private backup? [Y/n]: Y
+```
+
+### 你也可以用一条非交互命令直接初始化
+```powershell
+skill-lab init D:\my-skill-vault --set-default --git
+```
+
+### 这一步自动帮你做好了 5 件事：
+1. 在你选的目录（如 `D:\my-skill-vault`）建好完整的冷库骨架：
+   ```text
+   D:\my-skill-vault\
+   ├── .skill-lab-root          # 工作区根标记
+   ├── AGENTS.md                # Agent 协作总纲（Antigravity/Claude/Cursor/Codex 自动识别）
+   ├── CATALOG.md               # 自动生成的全库总览仪表盘
+   ├── config/
+   │   ├── categories.json      # 4 大类 × 18 子类显式分层分类（生活/职场/研发/Agent）
+   │   ├── profiles.json        # 预置技能组合包（life-assistant / work-essentials / engineering-core / curated-all）
+   │   ├── audit_rules.json     # 自定义安全审计规则与白名单
+   │   ├── wishlist.json        # 随手收藏待调研链接
+   │   ├── targets.local.json   # 已自动探测你电脑上的 AI 工具目录（不提交 Git）
+   │   └── llm.example.json     # 独立大模型配置示例（实际密钥写 llm.local.json，不提交 Git）
+   ├── library/                 # Skill 冷库（收集 100 个也不自动加载，零上下文污染）
+   ├── comparisons/             # 同类多 Skill 横评与择优报告归档
+   ├── index/
+   │   ├── catalog.json         # 聚合总索引
+   │   └── dashboard.html       # 单文件离线交互看板（双击浏览器即看！）
+   ├── playground/              # 试用沙箱目录
+   └── .agents/skills/          # 常驻 5 个内置管理元 Skill（lab-*）
+   ```
+2. **自动探测本机 AI 工具**：自动识别你电脑上已安装的 `~/.agents/skills`、`~/.gemini/config/skills`（Antigravity）、`~/.claude/skills`、`~/.cursor/skills`、`~/.codex/skills`，写入 `config/targets.local.json`。
+3. **记住默认管理目录**：写入 `~/.skill-lab/config.json`，以后你在电脑**任意路径**敲 `skill-lab` 命令都会自动指向你的 `D:\my-skill-vault`。
+4. **装好 5 个内置 `lab-*` 管理元 Skill**：只要用 Agent 客户端打开 `D:\my-skill-vault`，即可进入“零命令行聊天模式”。
+5. **支持多库随时切换**（例如同时管“个人私房库”和“公司团队库”）：
+   ```powershell
+   skill-lab workspace show                   # 查看当前激活和默认技能库
+   skill-lab init D:\team-skill-vault         # 再建一个公司团队库
+   skill-lab workspace use D:\team-skill-vault # 切换默认库
+   skill-lab --workspace D:\my-skill-vault list # 临时指定某个库操作
+   ```
+
+---
+
+## 四、第 3 步：10 秒零风险体验全套能力（强烈建议先跑一次！）
+
+在往自己库里导入外部 Skill 前，先用 `demo` 建一个临时演示库亲眼看一遍效果：
+
+```powershell
+skill-lab demo D:\skill-lab-demo
+```
+
+它会生成 3 个无版权原创示例 Skill（职场周报 Pro、职场周报 Lite、含模拟高危脚本的旅行攻略助手）与一份横评报告。你可以立刻体验：
+
+```powershell
+# 1. 查看技能列表
+skill-lab --workspace D:\skill-lab-demo list
+
+# 2. 体验安全体检与高危门禁拦截（会返回退出码 2 并给出人话风险解释！）
+skill-lab --workspace D:\skill-lab-demo audit trip-planner-helper
+skill-lab --workspace D:\skill-lab-demo activate trip-planner-helper
+
+# 3. 体验触发冲突雷达（自动发现两个周报 skill 描述高度重合！）
+skill-lab --workspace D:\skill-lab-demo collisions
+
+# 4. 体验按场景推荐
+skill-lab --workspace D:\skill-lab-demo recommend "整理每周工作汇报"
+```
+
+然后直接双击打开 **`D:\skill-lab-demo\index\dashboard.html`**，就能在浏览器里离线搜索、按「个人生活 / 职场办公 / 研发工程」分组筛选、看红黄绿安全灯和评分！体验完直接删除 `D:\skill-lab-demo` 即可。
+
+---
+
+## 五、第 4 步：日常实战演示（双模式任选）
+
+### 模式一：宿主 Agent 原生模式（最推荐非程序岗 & 日常免 Key 使用）
+
+**操作前提**：直接用 **Antigravity、Claude Code、Cursor 或 Codex** 打开你初始化好的技能库文件夹（例如 `D:\my-skill-vault`）。
+
+打开后**不需要敲任何命令**，直接按下面这些真实场景跟 Agent 聊天：
+
+#### 场景 1：在网上看到一个 Skill 链接，不确定干嘛的、安不安全
+> **你对 Agent 说**：
+> “帮我收录这个链接 `https://github.com/vercel-labs/agent-skills/tree/main/skills/react-best-practices`，先做安全体检，然后用中文告诉我它具体干什么、怎么问才会触发、有没有前置依赖或 Windows 坑，顺便帮我归类。”
+
+*后台自动发生的事*：Agent 自动调用 `lab-intake-analyzer` → 运行 `skill-lab import-url` 收入冷库 → 运行 `audit` 排雷 → 通读源码生成中文 `reports/analysis.md` 和正反例触发集 `reports/eval_cases.json` → 自动填好中文能力画像和分类并刷新总表。
+
+#### 场景 2：发现一个包含 30 个 Skill 的合集仓库，不想盲目全装
+> **你对 Agent 说**：
+> “先扫一下 `https://github.com/anthropics/skills` 里都有哪些 skill，帮我挑出适合职场文档写作和办公效率的导入，再做一次 80/20 快速初筛。”
+
+*后台自动发生的事*：Agent 先跑 `import-git --scan` 列出全部候选和风险，按你兴趣导入后对 `inbox` 做 10 秒/个快筛，直接筛掉水货，只深挖精品。
+
+#### 场景 3：把电脑里以前零散装过的 Skill 全部收编整理
+> **你对 Agent 说**：
+> “帮我把电脑里 `~/.agents/skills` 和 `~/.claude/skills` 以前装过的 skill 全部收编进实验室统一做一次体检和分类。”
+
+#### 场景 4：收集了 3 个同类 Skill，不知道留哪个
+> **你对 Agent 说**：
+> “帮我把库里这 3 个写周报/做 PPT/React 的 skill 横向对比一下，列出相似点、差异、各自适用场景，告诉我该留哪一个、淘汰的标上替代关系，或者要不要把两个的优点合并成一个。”
+
+*后台自动发生的事*：Agent 激活 `lab-trial-evaluator` → 生成 `comparisons/<slug>.md` 能力对照表 → 给出「严格支配 / 互补共存 / 建议融合」结论 → 自动执行 `supersede` 记录双向替代关系。
+
+#### 场景 5：某个 Skill 80% 满意，但想局部微调成自己的习惯
+> **你对 Agent 说**：
+> “`weekly-report-pro` 整体不错，帮我派生到 `custom/`，改成默认输出简洁中文表格、去掉不需要的英文礼貌套话，改完给我看 diff。”
+
+*后台自动发生的事*：Agent 激活 `lab-skill-customizer` → 自动创建只读 `base/` 和可编辑 `custom/`（绝不破坏 `upstream/`）→ 修改并展示逐行 Diff → 以后上游发新版还能帮你做三方智能合并！
+
+#### 场景 6：遇到真实生活/工作/项目需求，让 Agent 从私有库精准配队
+> **你对 Agent 说**：
+> “我下个月要去日本自由行 7 天，还要顺便做一份家庭预算表；帮我从我的技能库里配一套最合适的 skill，提醒我有没有踩坑注意事项，库里缺什么再帮我从网上补推荐 1~2 个。”
+
+*后台自动发生的事*：Agent 激活 `lab-skill-recommender` → 调 `catalog-brief` 通览全库做跨语言多槽语义配队 → 优先推荐你实测过的 `L2/L3` 精品并附上 `caveats` → 提醒你曾经淘汰过的坑货 → 针对空白槽位给外网高口碑候选和一键入库命令 → 顺手检查整队有无触发冲突和 Token 超预算！
+
+---
+
+### 模式二：独立 LLM 模式（纯终端批处理 / 脱离 IDE / 支持免费本地 Ollama）
+
+如果你想在纯终端里一键跑 AI 分析、批量快筛或推荐（无需打开 Agent IDE），只需 30 秒配好任意 OpenAI 兼容接口：
+
+```powershell
+# 方式 A：使用 DeepSeek（国内性价比高）
+skill-lab llm config --preset deepseek --api-key "sk-你的Key"
+
+# 方式 B：使用通义千问（DashScope）
+skill-lab llm config --preset qwen --api-key "sk-你的Key"
+
+# 方式 C：使用 OpenAI / Gemini / OpenRouter
+skill-lab llm config --preset openai --api-key "sk-你的Key"
+# skill-lab llm config --preset gemini --api-key "AIza-你的Key"
+
+# 方式 D：使用本机完全免费的 Ollama（无需 API Key）
+skill-lab llm config --preset ollama --model "qwen2.5:7b"
+
+# 查看脱敏配置 & 测试连通性
+skill-lab llm show
+skill-lab llm test
+```
+
+> **安全说明**：你的 API Key 仅保存在工作区的 `config/llm.local.json`（已被 `.gitignore` 忽略，绝不会提交进 Git），也可通过环境变量 `SKILL_LAB_LLM_API_KEY`、`SKILL_LAB_LLM_BASE_URL`、`SKILL_LAB_LLM_MODEL` 注入。
+
+连通后即可直接运行 4 条独立 AI 命令：
+
+```powershell
+# 1. AI 一键深度拆解单个 Skill（自动写 analysis.md、eval_cases.json 并更新 meta.json 分类与能力画像）
+skill-lab ai analyze <skill-id>
+
+# 2. AI 一键批量快筛全部 inbox（80/20 初筛，加 --auto-reject 可自动淘汰水货）
+skill-lab ai triage --limit 20
+
+# 3. AI 深度横向对比并保存报告
+skill-lab ai compare <id1> <id2> --save my-topic-compare
+
+# 4. AI 按真实需求做跨语言多槽配队推荐
+skill-lab ai recommend "我要建一个 FastAPI + React 数据看板，需要接口规范和 E2E 测试"
+```
+
+---
+
+## 六、第 5 步：收集、试用、分发到全局/业务项目与社区分享
+
+### 1. 日常随手囤货（Wishlist）与入库
+```powershell
+# 刷到好链接没空看，先囤进收藏夹
+skill-lab wish add https://github.com/org/repo/tree/main/skills/my-skill --note "周末看看"
+skill-lab wish list
+skill-lab wish import-all     # 周末一键全部拉入冷库
+
+# 或直接按来源入库
+skill-lab import-url https://github.com/org/repo/tree/main/skills/foo
+skill-lab import-git https://github.com/org/awesome-skills --scan
+skill-lab import-npx vercel-labs/agent-skills@react-best-practices
+skill-lab import-local D:\downloads\some-skill
+skill-lab ingest --from global-agents    # 逆向收编电脑里历史散落的 skill
+```
+
+### 2. 试用隔离与局部微调
+```powershell
+skill-lab activate <id>                  # 仅挂载这个 skill 到 .agents/skills/ 开始试用
+skill-lab deactivate --all               # 测完一键卸载（自动保护 5 个 lab-* 元 Skill）
+
+skill-lab customize <id>                 # 派生 base/ + custom/ 开始局部微调
+skill-lab diff <id> --mode 3way          # 查看上游改动 vs 我的魔改真三方差异
+skill-lab mark-merged <id>               # 上游更新合并完成后推进基线
+```
+
+### 3. 注册目标并分发到全局或具体业务项目
+```powershell
+# 查看自动探测到的全局目标（global-agents / global-antigravity / global-claude / global-cursor / global-codex）
+skill-lab target list
+
+# 注册一个具体业务项目（支持同时挂多个 IDE 目录组！）
+skill-lab target add my-work-app D:\projects\work-app\.agents\skills D:\projects\work-app\.claude\skills
+
+# 分发到个人全局（可选 --mode link 使用跨平台软链/NTFS Junction 实时同步）
+skill-lab deploy weekly-report-pro --to global-agents
+
+# 【强烈推荐】无痕分发到公司/团队项目（写入 .git/info/exclude，绝不污染团队 git status！）
+skill-lab deploy weekly-report-pro --to my-work-app --local-only
+
+# 整包部署一个 Profile（如生活助手包 / 职场核心包）
+skill-lab profile check work-essentials
+skill-lab deploy-profile work-essentials --to global-agents
+
+# 在业务项目里顺手调优了某 skill？直接反向回流进实验室 custom/！
+skill-lab deploy-status
+skill-lab pull-back weekly-report-pro --from my-work-app          # 先预览 Diff
+skill-lab pull-back weekly-report-pro --from my-work-app --apply  # 确认回流
+
+# 不想要了？一键无痕撤出并清理 .git/info/exclude
+skill-lab undeploy weekly-report-pro --from my-work-app
+```
+
+### 4. 日常维护、离线看板与零版权风险社区分享
+```powershell
+skill-lab check-updates                  # 秒级检查全库 Git 上游有无新版
+skill-lab doctor --fix                   # 一致性自检（自动刷新手改文件哈希、安全扫描与悬空引用）
+skill-lab prune-rejected --dry-run       # 瘦身已淘汰 skill 的大文件，但保留去重指纹和避坑记忆
+skill-lab dashboard                      # 刷新离线交互看板 index/dashboard.html（双击即看）
+
+# 导出扁平目录 + ATTRIBUTIONS.md（可直接对接 runkids/skillshare 或 Skills-Manager）
+skill-lab export-curated --profile curated-all
+
+# 导出/导入零版权风险的精选清单包（只传来源链接 + 推荐语 + 评分 + 避坑，不侵权分发源码！）
+skill-lab pack export work-essentials -o my-work-pack.json --title "我的职场效率 10 件套"
+skill-lab pack import my-work-pack.json
+```
+
+---
+
+## 七、常见问题（FAQ）
+
+1. **为什么工具仓库和个人技能文件夹要分开？**
+   网上收集的外部 Skill 协议各异（MIT / Apache / 未知版权）。把工具代码和你的个人 Skill 数据物理隔离后：你既可以安心把 `skill-lab` 开源分享，又可以把 `D:\my-skill-vault` 推到私有 Git 仓库做跨设备备份，两边互不干扰。
+2. **Windows 上用 `--mode link` 需要管理员权限吗？**
+   不需要！Windows 下默认采用 NTFS Directory Junction（`mklink /J`），普通用户直接可用，卸载时绝不会误删源目录文件；如果目标路径在不支持 Junction 的网络盘上，会自动降级为 `copy` 并提示。
+3. **安全审计误报了某个合法的运维 Skill 怎么办？**
+   你有 3 种优雅解法：（1）在 `custom/` 删掉不需要的脚本自动降级放行；（2）确认安全后运行 `skill-lab risk-review <id> --approved --note "已人工核验"`；（3）在工作区 `config/audit_rules.json` 的 `disabled_rules` 里屏蔽特定规则。
+4. **如何自定义增删分类？**
+   直接编辑你工作区里的 `config/categories.json`，保持 `大类/子类`（如 `life/parenting` 或 3 级 `engineering/frontend-ui/nextjs`）即可；所有历史 Skill 磁盘路径扁平，改分类永不断链。

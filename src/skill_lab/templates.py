@@ -167,6 +167,7 @@ WORKSPACE_GITIGNORE = """__pycache__/
 *.egg-info/
 .skill-lab/
 config/targets.local.json
+config/llm.local.json
 dist/
 playground/*
 !playground/README.md
@@ -175,6 +176,16 @@ playground/*
 .DS_Store
 Thumbs.db
 """
+
+
+def default_llm_example() -> dict[str, Any]:
+    return {
+        "base_url": "https://api.deepseek.com/v1",
+        "api_key": "YOUR_API_KEY_HERE",
+        "model": "deepseek-chat",
+        "timeout": 90,
+        "temperature": 0.2,
+    }
 
 PLAYGROUND_README = """# Playground（技能试用沙箱）
 

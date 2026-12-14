@@ -25,6 +25,7 @@ from ..templates import (
     default_audit_rules_config,
     default_categories_config,
     default_lab_config,
+    default_llm_example,
     default_profiles_config,
     default_targets_example,
     default_wishlist_config,
@@ -113,6 +114,7 @@ def init_workspace(
     _write_if_missing_json(ws.audit_rules_config, default_audit_rules_config())
     _write_if_missing_json(ws.wishlist_config, default_wishlist_config())
     _write_if_missing_json(ws.targets_example, default_targets_example())
+    _write_if_missing_json(ws.config_dir / "llm.example.json", default_llm_example())
 
     _write_if_missing_text(root / ".gitignore", WORKSPACE_GITIGNORE)
     _write_if_missing_text(ws.playground_dir / "README.md", PLAYGROUND_README)

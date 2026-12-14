@@ -14,6 +14,15 @@ from .fs_utils import read_json
 from .models import EXIT_ERROR, EXIT_OK, SkillLabError
 from .paths import resolve_workspace
 from .services.activate_service import activate_skill, deactivate_skill, list_active
+from .services.ai_service import (
+    ai_analyze_skill,
+    ai_compare_skills,
+    ai_recommend,
+    ai_triage_inbox,
+    llm_configure,
+    llm_show_config,
+    llm_test_connection,
+)
 from .services.compare_service import compare_skills, list_comparisons, supersede_skill
 from .services.customize_service import customize_skill, diff_skill, mark_merged, reset_custom
 from .services.deploy_service import (
@@ -376,6 +385,38 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pb.add_argument("skill_id")
     p_pb.add_argument("--from", dest="target_alias", required=True)
     p_pb.add_argument("--apply", action="store_true", help="Apply backport into custom/")
+
+    # llm (optional standalone BYOK / Ollama configuration)
+    p_llm = sub.add_parser("llm", parents=[common], help="Configure optional standalone LLM (OpenAI/DeepSeek/Qwen/Gemini/Ollama)")
+    llm_sub = p_llm.add_subparsers(dest="llm_cmd", required=True)
+    p_lc = llm_sub.add_parser("config", parents=[common], help="Save LLM endpoint and model to config/llm.local.json")
+    p_lc.add_argument("--preset", choices=("openai", "deepseek", "qwen", "gemini", "openrouter", "ollama"), default=None)
+    p_lc.add_argument("--base-url", default=None)
+    p_lc.add_argument("--api-key", default=None)
+    p_lc.add_argument("--model", default=None)
+    p_lc.add_argument("--timeout", type=int, default=None)
+    p_lc.add_argument("--temperature", type=float, default=None)
+    llm_sub.add_parser("show", parents=[common], help="Show masked LLM config and available presets")
+    llm_sub.add_parser("test", parents=[common], help="Test connectivity to configured LLM endpoint")
+
+    # ai (standalone LLM-powered analyze, triage, compare, recommend)
+    p_ai = sub.add_parser("ai", parents=[common], help="Run standalone LLM analysis, fast triage, comparison, or recommendation")
+    ai_sub = p_ai.add_subparsers(dest="ai_cmd", required=True)
+    p_aa = ai_sub.add_parser("analyze", parents=[common], help="Deep-analyze a skill and write analysis.md + eval_cases.json + meta")
+    p_aa.add_argument("skill_id")
+    p_aa.add_argument("--variant", choices=("upstream", "custom"), default=None)
+    p_aa.add_argument("--no-apply", action="store_true", help="Preview JSON analysis without modifying files")
+    p_at = ai_sub.add_parser("triage", parents=[common], help="Batch fast-triage inbox skills (80/20 filter)")
+    p_at.add_argument("--limit", type=int, default=20)
+    p_at.add_argument("--auto-reject", action="store_true", help="Automatically mark LLM-rejected items as rejected")
+    p_at.add_argument("--no-apply", action="store_true")
+    p_ac = ai_sub.add_parser("compare", parents=[common], help="Head-to-head LLM comparison and winner/merge verdict")
+    p_ac.add_argument("skill_ids", nargs="+")
+    p_ac.add_argument("--save", dest="save_slug", default=None)
+    p_ac.add_argument("--title", default=None)
+    p_ar = ai_sub.add_parser("recommend", parents=[common], help="Multi-slot LLM recommendation from private vault")
+    p_ar.add_argument("query", help="Real-world life, work, or engineering requirement")
+    p_ar.add_argument("--top", type=int, default=5)
 
     return parser
 
@@ -865,6 +906,51 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
             diff_txt = "\n".join(fd["diff"] or f"[{fd['status']}] {fd['file']}" for fd in diff_b["files"])
             return (res, f"Preview pull-back `{args.skill_id}` from `{args.target_alias}` (pass --apply to commit into custom/):\n{diff_txt}")
         return (res, f"Backported edits for `{res['skill_id']}` from `{args.target_alias}` into custom/ (risk={res['risk_level']}).")
+
+    if cmd == "llm":
+        if args.llm_cmd == "show":
+            res = llm_show_config(ws)
+            text = (
+                f"Configured : {res['configured']}\n"
+                f"Base URL   : {res['base_url'] or '(not set)'}\n"
+                f"Model      : {res['model'] or '(not set)'}\n"
+                f"API Key    : {res['api_key_masked'] or '(not set)'}\n"
+                f"Config file: {res['config_path']}\n"
+                f"Presets    : {', '.join(sorted(res['available_presets'].keys()))}"
+            )
+            return (res, text)
+        if args.llm_cmd == "config":
+            res = llm_configure(
+                ws,
+                preset=args.preset,
+                base_url=args.base_url,
+                api_key=args.api_key,
+                model=args.model,
+                timeout=args.timeout,
+                temperature=args.temperature,
+            )
+            return (res, f"Saved LLM config ({res['model']} @ {res['base_url']}, key={res['api_key_masked']}) -> {res['config_path']}")
+        res = llm_test_connection(ws)
+        return (res, f"LLM connection OK! Model={res['model']} | Reply={res['reply']}")
+
+    if cmd == "ai":
+        if args.ai_cmd == "analyze":
+            res = ai_analyze_skill(ws, args.skill_id, variant=args.variant, apply=not args.no_apply)
+            return (res, f"AI analyzed `{res['id']}` via `{res['model']}` -> category={res['category']} | summary={res['summary']}")
+        if args.ai_cmd == "triage":
+            res = ai_triage_inbox(ws, limit=args.limit, apply=not args.no_apply, auto_reject=args.auto_reject)
+            lines = [f"AI triaged {res['processed_count']} inbox skill(s):"]
+            for it in res["results"]:
+                lines.append(f"  - [{it.get('verdict')}] {it.get('id')} ({it.get('category')}): {it.get('summary')} — {it.get('reason')}")
+            return (res, "\n".join(lines))
+        if args.ai_cmd == "compare":
+            res = ai_compare_skills(ws, args.skill_ids, save_slug=args.save_slug, title=args.title)
+            text = res["ai_report_markdown"]
+            if res.get("saved_file"):
+                text += f"\n\nSaved to: {res['saved_file']}"
+            return (res, text)
+        res = ai_recommend(ws, args.query, top_n=args.top)
+        return (res, res["recommendation_markdown"])
 
     raise SkillLabError(f"Unhandled command: {cmd}")
 

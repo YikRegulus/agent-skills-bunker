@@ -1,8 +1,13 @@
 # `skill-lab` — 面向研发与日常个人/工作助手的开源 AI Agent Skill 实验室
 
-[English README](./README.md)
+[English README](./README.md) · [**完整从零开始使用说明与步骤演示 (docs/USER_GUIDE.md)**](./docs/USER_GUIDE.md)
 
 **一个零第三方依赖、跨平台（Windows / macOS / Linux）的开源 AI Agent Skill 评测实验室与个人私有制品库。** 无论你是软件开发者，还是把 AI Agent 当作**个人生活助手与职场工作助手**的日常用户，都可以用它集中收集、安全排雷、试用对比、分类整理、局部魔改并分发各种 `SKILL.md`。
+
+## 双模大模型支持（免 Key 对话 + 可选独立 API / Ollama）
+
+- **模式一：宿主 Agent 原生模式（强烈推荐非程序岗 & 日常首选，无需 API Key）**：用 Antigravity / Claude Code / Cursor / Codex 打开你初始化好的技能库文件夹，自带的 `AGENTS.md` + 5 个 `lab-*` 管理元 Skill 会直接驱动客户端内置大模型，全程说人话聊天管理。
+- **模式二：独立 LLM 模式（适合批处理快筛 / 纯终端 / 未来 Web 端）**：可选通过 `skill-lab llm config --preset deepseek|qwen|openai|gemini|openrouter|ollama` 接入任意 OpenAI 兼容接口或免费本地 Ollama，直接运行 `skill-lab ai analyze / triage / compare / recommend`（密钥存于 `.gitignore` 忽略的 `config/llm.local.json`）。
 
 ---
 
@@ -64,6 +69,7 @@ skill-lab demo ./demo-vault
 - **横评与推荐**：`compare [--save]` / `comparisons` / `supersede` / `catalog-brief` / `recommend`
 - **试用与三方魔改**：`activate` / `deactivate` / `active` / `customize` / `diff [--mode 3way]` / `mark-merged` / `reset-custom`
 - **组包、分发与分享**：`profile list|check` / `export-curated` / `pack export|import` / `target init|add|list` / `deploy [--local-only] [--trial]` / `deploy-profile` / `undeploy` / `deploy-status` / `sync` / `pull-back`
+- **独立大模型模式（可选）**：`llm config|show|test` / `ai analyze` / `ai triage` / `ai compare` / `ai recommend`
 
 ---
 

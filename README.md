@@ -2,7 +2,16 @@
 
 **An open-source AI Agent Skill Research Lab, Security Auditor, Evaluator, 3-Way Customizer, and Private Artifact Registry — built for both developers and everyday work/life Agent users.**
 
-[简体中文文档 (README.zh-CN.md)](./README.zh-CN.md)
+[简体中文文档 (README.zh-CN.md)](./README.zh-CN.md) · [Complete Step-by-Step User Guide (中文保姆级使用说明)](./docs/USER_GUIDE.md)
+
+---
+
+## Dual-Mode AI Architecture (Works With or Without API Keys!)
+
+1. **Mode 1 — Host-Agent-Native (Recommended for everyday work/life users, ZERO API keys needed)**:
+   Open your initialized vault in **Antigravity, Claude Code, Cursor, or Codex**. Your host client's built-in LLM automatically discovers `AGENTS.md` + 5 permanent `lab-*` management meta-skills and drives `skill-lab` via natural conversation.
+2. **Mode 2 — Standalone BYOK / Local Ollama LLM (For batch triage, pure terminal & Phase 2 Web UI)**:
+   Optionally run `skill-lab llm config --preset deepseek|openai|qwen|gemini|openrouter|ollama` (zero external Python deps, API key stored in gitignored `config/llm.local.json`) to unlock `skill-lab ai analyze`, `ai triage`, `ai compare`, and `ai recommend`.
 
 ---
 
@@ -70,6 +79,7 @@ All commands support `--workspace <dir>` and `--json`. Exit codes: `0` OK, `1` E
 - **3-Way Customization**: `customize`, `diff [--mode 3way]`, `mark-merged`, `reset-custom`
 - **Profiles & Sharing**: `profile list|check`, `export-curated` (with `ATTRIBUTIONS.md`), `pack export|import`
 - **Deploy & Backport**: `target init|add|list`, `deploy [--local-only] [--trial]`, `deploy-profile`, `undeploy`, `deploy-status`, `sync`, `pull-back`
+- **Standalone LLM (Optional Mode 2)**: `llm config|show|test`, `ai analyze`, `ai triage`, `ai compare`, `ai recommend`
 
 ---
 
