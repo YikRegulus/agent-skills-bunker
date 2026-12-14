@@ -1,0 +1,898 @@
+"""CLI entry point for skill-lab (`skill-lab` / `python -m skill_lab`)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+from typing import Any
+
+from . import __version__
+from .analyzer import compute_budget, detect_collisions
+from .fs_utils import read_json
+from .models import EXIT_ERROR, EXIT_OK, SkillLabError
+from .paths import resolve_workspace
+from .services.activate_service import activate_skill, deactivate_skill, list_active
+from .services.compare_service import compare_skills, list_comparisons, supersede_skill
+from .services.customize_service import customize_skill, diff_skill, mark_merged, reset_custom
+from .services.deploy_service import (
+    check_deployments,
+    deploy_profile,
+    deploy_skill,
+    pull_back,
+    sync_deployments,
+    target_add,
+    target_init,
+    target_list,
+    undeploy_skill,
+)
+from .services.doctor_service import run_doctor
+from .services.index_service import generate_dashboard, load_all_metas, rebuild_index
+from .services.init_service import (
+    create_demo_workspace,
+    init_workspace,
+    show_workspace_status,
+    use_workspace,
+)
+from .services.library_service import (
+    audit_skill,
+    check_updates,
+    create_new_skill,
+    export_catalog_brief,
+    get_skill_detail,
+    import_git,
+    import_local,
+    import_npx,
+    import_url,
+    ingest_skills,
+    list_skills,
+    prune_rejected,
+    review_risk,
+    scan_git,
+    update_meta,
+    update_upstream,
+    wish_add,
+    wish_import_all,
+    wish_list,
+    wish_remove,
+)
+from .services.profile_service import (
+    check_profile,
+    export_curated,
+    list_profiles,
+    pack_export,
+    pack_import,
+    resolve_profile,
+)
+from .services.recommend_service import recommend_for_scenario
+from .templates import default_lab_config
+
+
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def _emit(payload: Any, *, as_json: bool, text: str | None = None) -> None:
+    if as_json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    elif text is not None:
+        print(text)
+    else:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+
+
+def _split_csv(val: str | None) -> list[str] | None:
+    if val is None:
+        return None
+    return [x.strip() for x in val.split(",") if x.strip()]
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    root_common = argparse.ArgumentParser(add_help=False)
+    root_common.add_argument("--workspace", "-w", default=None, help="Explicit skill-lab workspace directory")
+    root_common.add_argument("--json", dest="as_json", action="store_true", default=False, help="Output machine-readable JSON")
+
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--workspace", "-w", default=argparse.SUPPRESS, help="Explicit skill-lab workspace directory")
+    common.add_argument("--json", dest="as_json", action="store_true", default=argparse.SUPPRESS, help="Output machine-readable JSON")
+
+    parser = argparse.ArgumentParser(
+        prog="skill-lab",
+        description="AI Agent Skill Research Lab, Security Auditor, Evaluator, 3-Way Customizer & Artifact Registry",
+        parents=[root_common],
+    )
+    parser.add_argument("--version", "-V", action="version", version=f"skill-lab {__version__}")
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # init
+    p_init = sub.add_parser("init", parents=[common], help="Initialize a skill-lab workspace in a chosen folder")
+    p_init.add_argument("directory", nargs="?", default=None, help="Target vault folder (interactive prompt if omitted)")
+    p_init.add_argument("--set-default", action="store_true", help="Save this vault as default in ~/.skill-lab/config.json")
+    p_init.add_argument("--git", action="store_true", help="Initialize a standalone Git repository inside the vault")
+    p_init.add_argument("--force", action="store_true", help="Overwrite default templates/configs if they exist")
+
+    # workspace
+    p_ws = sub.add_parser("workspace", parents=[common], help="Inspect or switch default skill-lab workspace")
+    ws_sub = p_ws.add_subparsers(dest="ws_cmd", required=True)
+    ws_sub.add_parser("show", parents=[common], help="Show active and default workspace paths")
+    p_ws_use = ws_sub.add_parser("use", parents=[common], help="Switch default workspace")
+    p_ws_use.add_argument("directory", help="Path to an initialized skill-lab workspace")
+
+    # demo
+    p_demo = sub.add_parser("demo", parents=[common], help="Create a 10-second demo workspace with 3 synthetic skills")
+    p_demo.add_argument("directory", nargs="?", default="./skill-lab-demo", help="Directory for the demo vault")
+    p_demo.add_argument("--set-default", action="store_true", help="Also set demo workspace as default")
+
+    # wish
+    p_wish = sub.add_parser("wish", parents=[common], help="Manage wishlist of skill URLs/packages to inspect later")
+    wish_sub = p_wish.add_subparsers(dest="wish_cmd", required=True)
+    p_wa = wish_sub.add_parser("add", parents=[common], help="Add a URL or package to wishlist")
+    p_wa.add_argument("url", help="GitHub URL, raw URL, npx package, or local path")
+    p_wa.add_argument("--note", default="", help="Why you want to inspect this skill")
+    p_wa.add_argument("--category", default="", help="Optional preliminary category")
+    wish_sub.add_parser("list", parents=[common], help="List wishlist items")
+    p_wr = wish_sub.add_parser("remove", parents=[common], help="Remove an item by 1-based index or URL")
+    p_wr.add_argument("target", help="Index (1, 2, ...) or exact URL")
+    p_wi = wish_sub.add_parser("import-all", parents=[common], help="Import all wishlist items into vault")
+    p_wi.add_argument("--force", action="store_true")
+
+    # import-local
+    p_il = sub.add_parser("import-local", parents=[common], help="Import a skill from a local folder")
+    p_il.add_argument("path", help="Path to skill folder or SKILL.md")
+    p_il.add_argument("--id", dest="skill_id", default=None)
+    p_il.add_argument("--category", default=None)
+    p_il.add_argument("--force", action="store_true")
+
+    # import-git
+    p_ig = sub.add_parser("import-git", parents=[common], help="Scan or import skill(s) from a Git repository")
+    p_ig.add_argument("url", help="Git repository URL or local bare repo path")
+    p_ig.add_argument("--scan", action="store_true", help="Preview skills in repo without importing")
+    p_ig.add_argument("--subpath", default=None, help="Subdirectory inside repository")
+    p_ig.add_argument("--ref", default=None, help="Branch or tag name")
+    p_ig.add_argument("--skill", dest="skills", default=None, help="Comma-separated skill names to import")
+    p_ig.add_argument("--all", dest="import_all", action="store_true", help="Batch import all skills in repo")
+    p_ig.add_argument("--id", dest="skill_id", default=None)
+    p_ig.add_argument("--category", default=None)
+    p_ig.add_argument("--force", action="store_true")
+
+    # import-url
+    p_iu = sub.add_parser("import-url", parents=[common], help="Import directly from a GitHub repo/tree/blob or raw URL")
+    p_iu.add_argument("url", help="Browser URL to GitHub repo, tree subpath, blob SKILL.md, or raw file")
+    p_iu.add_argument("--id", dest="skill_id", default=None)
+    p_iu.add_argument("--category", default=None)
+    p_iu.add_argument("--force", action="store_true")
+
+    # import-npx
+    p_in = sub.add_parser("import-npx", parents=[common], help="Install via `npx skills add` in sandbox and import into vault")
+    p_in.add_argument("package", help="skills.sh package spec (e.g. vercel-labs/agent-skills@react-best-practices)")
+    p_in.add_argument("--id", dest="skill_id", default=None)
+    p_in.add_argument("--category", default=None)
+    p_in.add_argument("--force", action="store_true")
+
+    # ingest
+    p_ing = sub.add_parser("ingest", parents=[common], help="Ingest unmanaged skills from .agents/skills/ or another dir/target")
+    p_ing.add_argument("--from", dest="from_source", default=None, help="Target alias (e.g. global-agents) or directory path")
+    p_ing.add_argument("--clean-source", action="store_true", help="Delete ingested folders from source dir")
+    p_ing.add_argument("--force", action="store_true")
+
+    # new
+    p_new = sub.add_parser("new", parents=[common], help="Create a brand-new original skill in custom/")
+    p_new.add_argument("skill_id", help="New skill identifier")
+    p_new.add_argument("--description", default="", help="Skill description")
+    p_new.add_argument("--category", default="other/uncategorized")
+    p_new.add_argument("--license", dest="license_name", default="MIT")
+
+    # check-updates / update / prune-rejected
+    p_cu = sub.add_parser("check-updates", parents=[common], help="Fast remote commit check via git ls-remote")
+    p_cu.add_argument("skill_id", nargs="?", default=None)
+
+    p_up = sub.add_parser("update", parents=[common], help="Fetch latest upstream snapshot without touching custom/")
+    p_up.add_argument("skill_id")
+
+    p_pr = sub.add_parser("prune-rejected", parents=[common], help="Slim rejected skills by removing upstream/ while keeping memory")
+    p_pr.add_argument("--dry-run", action="store_true")
+
+    # audit / risk-review
+    p_au = sub.add_parser("audit", parents=[common], help="Run layered security and OS/CLI/MCP dependency audit")
+    p_au.add_argument("skill_id")
+    p_au.add_argument("--variant", choices=("upstream", "custom"), default=None)
+
+    p_rr = sub.add_parser("risk-review", parents=[common], help="Approve or revoke manual security review for a skill")
+    p_rr.add_argument("skill_id")
+    p_rr.add_argument("--approved", action="store_true", default=True)
+    p_rr.add_argument("--revoke", action="store_true")
+    p_rr.add_argument("--note", default="")
+
+    # list / show / meta / catalog-brief
+    p_ls = sub.add_parser("list", parents=[common], help="List skills with hierarchical category & attribute filters")
+    p_ls.add_argument("--category", default=None, help="Exact or prefix filter (e.g. work or work/writing-docs)")
+    p_ls.add_argument("--status", default=None)
+    p_ls.add_argument("--tag", default=None)
+    p_ls.add_argument("--risk", default=None)
+    p_ls.add_argument("--eval-level", default=None)
+    p_ls.add_argument("--query", "-q", default=None)
+
+    p_sh = sub.add_parser("show", parents=[common], help="Show detailed metadata, CLI deps, active & deploy status")
+    p_sh.add_argument("skill_id")
+
+    p_me = sub.add_parser("meta", parents=[common], help="Update skill metadata, 4D ratings, applicability, and caveats")
+    p_me.add_argument("skill_id")
+    p_me.add_argument("--summary", default=None)
+    p_me.add_argument("--category", default=None)
+    p_me.add_argument("--tags", default=None, help="Comma-separated tags")
+    p_me.add_argument("--status", default=None)
+    p_me.add_argument("--eval-level", default=None)
+    p_me.add_argument("--overall", type=float, default=None)
+    p_me.add_argument("--safety", type=float, default=None)
+    p_me.add_argument("--quality", type=float, default=None)
+    p_me.add_argument("--reliability", type=float, default=None)
+    p_me.add_argument("--cost", type=float, default=None)
+    p_me.add_argument("--use-when", default=None, help="Comma-separated scenarios")
+    p_me.add_argument("--avoid-when", default=None, help="Comma-separated exclusion boundaries")
+    p_me.add_argument("--tech-stack", default=None, help="Comma-separated stack/tools")
+    p_me.add_argument("--stage", default=None, help="Comma-separated workflow stages")
+    p_me.add_argument("--skill-type", default=None)
+    p_me.add_argument("--caveats", default=None, help="Comma-separated caveats")
+    p_me.add_argument("--notes", default=None)
+    p_me.add_argument("--variant", dest="active_variant", choices=("upstream", "custom"), default=None)
+
+    p_cb = sub.add_parser("catalog-brief", parents=[common], help="Compact LLM-ready digest of all vault skills")
+    p_cb.add_argument("--include-rejected", action="store_true")
+
+    # compare / comparisons / supersede / recommend
+    p_cmp = sub.add_parser("compare", parents=[common], help="Compare 2+ skills side-by-side and optionally save report")
+    p_cmp.add_argument("skill_ids", nargs="+")
+    p_cmp.add_argument("--save", dest="save_slug", default=None, help="Save markdown report to comparisons/<slug>.md")
+    p_cmp.add_argument("--title", default=None)
+
+    sub.add_parser("comparisons", parents=[common], help="List saved multi-skill comparison reports")
+
+    p_sup = sub.add_parser("supersede", parents=[common], help="Mark a skill rejected and superseded by a winning skill")
+    p_sup.add_argument("old_id")
+    p_sup.add_argument("--by", dest="winner_id", required=True)
+    p_sup.add_argument("--reason", default="")
+    p_sup.add_argument("--comparison", dest="comparison_slug", default=None)
+
+    p_rec = sub.add_parser("recommend", parents=[common], help="Recommend skills from private vault for a scenario")
+    p_rec.add_argument("query", help="Requirement or scenario description")
+    p_rec.add_argument("--top", type=int, default=5)
+    p_rec.add_argument("--stage", default=None)
+    p_rec.add_argument("--stack", default=None)
+    p_rec.add_argument("--verified-only", action="store_true")
+
+    # activate / deactivate / active
+    p_act = sub.add_parser("activate", parents=[common], help="Mount a skill into .agents/skills/ for trial")
+    p_act.add_argument("skill_id")
+    p_act.add_argument("--variant", choices=("upstream", "custom"), default=None)
+    p_act.add_argument("--mode", choices=("copy", "link", "junction", "symlink"), default=None)
+    p_act.add_argument("--allow-high-risk", action="store_true")
+
+    p_dea = sub.add_parser("deactivate", parents=[common], help="Unmount trial skill(s) from .agents/skills/")
+    p_dea.add_argument("skill_id", nargs="?", default=None)
+    p_dea.add_argument("--all", dest="all_skills", action="store_true")
+
+    sub.add_parser("active", parents=[common], help="List currently mounted trial skills")
+
+    # customize / diff / mark-merged / reset-custom
+    p_cus = sub.add_parser("customize", parents=[common], help="Fork upstream/ into base/ + custom/ for local edits")
+    p_cus.add_argument("skill_id")
+
+    p_dif = sub.add_parser("diff", parents=[common], help="Show 2-way or true 3-way diff")
+    p_dif.add_argument("skill_id")
+    p_dif.add_argument("--mode", choices=("upstream-custom", "base-upstream", "base-custom", "3way"), default="upstream-custom")
+
+    p_mm = sub.add_parser("mark-merged", parents=[common], help="Advance base/ to latest upstream/ after merging")
+    p_mm.add_argument("skill_id")
+
+    p_rc = sub.add_parser("reset-custom", parents=[common], help="Remove custom/ and base/ and revert to upstream/")
+    p_rc.add_argument("skill_id")
+    p_rc.add_argument("--confirm", action="store_true")
+
+    # collisions / budget / reindex / dashboard / doctor
+    p_col = sub.add_parser("collisions", parents=[common], help="Check trigger description overlaps across skills")
+    p_col.add_argument("--profile", default=None)
+
+    p_bud = sub.add_parser("budget", parents=[common], help="Compute 3-tier context token budget")
+    p_bud.add_argument("--profile", default=None)
+
+    sub.add_parser("reindex", parents=[common], help="Rebuild index/catalog.json and CATALOG.md")
+    sub.add_parser("dashboard", parents=[common], help="Generate offline interactive index/dashboard.html")
+
+    p_doc = sub.add_parser("doctor", parents=[common], help="Check workspace health and optionally auto-fix")
+    p_doc.add_argument("--fix", action="store_true")
+
+    # profile / export-curated / pack
+    p_prof = sub.add_parser("profile", parents=[common], help="Inspect hybrid skill Profiles")
+    prof_sub = p_prof.add_subparsers(dest="prof_cmd", required=True)
+    prof_sub.add_parser("list", parents=[common], help="List configured profiles")
+    p_pchk = prof_sub.add_parser("check", parents=[common], help="Run security, token, collision, and CLI check on a profile")
+    p_pchk.add_argument("name")
+
+    p_ec = sub.add_parser("export-curated", parents=[common], help="Export flattened curated folder + ATTRIBUTIONS.md")
+    p_ec.add_argument("--profile", default="curated-all")
+    p_ec.add_argument("--out", default=None)
+    p_ec.add_argument("--allow-high-risk", action="store_true")
+
+    p_pk = sub.add_parser("pack", parents=[common], help="Export or import copyright-safe declarative Skill Packs")
+    pk_sub = p_pk.add_subparsers(dest="pk_cmd", required=True)
+    p_pke = pk_sub.add_parser("export", parents=[common], help="Export profile as a shareable Skill Pack JSON")
+    p_pke.add_argument("profile")
+    p_pke.add_argument("-o", "--output", required=True)
+    p_pke.add_argument("--title", default="")
+    p_pke.add_argument("--author", default="")
+    p_pki = pk_sub.add_parser("import", parents=[common], help="Import a shared Skill Pack JSON")
+    p_pki.add_argument("pack_file")
+    p_pki.add_argument("--force", action="store_true")
+
+    # target / deploy / deploy-profile / undeploy / deploy-status / sync / pull-back
+    p_tgt = sub.add_parser("target", parents=[common], help="Manage deployment targets (global & project path groups)")
+    tgt_sub = p_tgt.add_subparsers(dest="tgt_cmd", required=True)
+    tgt_sub.add_parser("init", parents=[common], help="Auto-detect and add local AI tool global directories")
+    p_ta = tgt_sub.add_parser("add", parents=[common], help="Add or update a target alias (supports multiple paths)")
+    p_ta.add_argument("alias")
+    p_ta.add_argument("paths", nargs="+", help="One or more target skills directories")
+    p_ta.add_argument("--mode", choices=("copy", "link", "junction", "symlink"), default="copy")
+    p_ta.add_argument("--scope", choices=("project", "global"), default="project")
+    p_ta.add_argument("--description", default="")
+    tgt_sub.add_parser("list", parents=[common], help="List registered deployment targets")
+
+    p_dep = sub.add_parser("deploy", parents=[common], help="Deploy a skill to a global or project target")
+    p_dep.add_argument("skill_id")
+    p_dep.add_argument("--to", dest="target_alias", required=True)
+    p_dep.add_argument("--variant", choices=("upstream", "custom"), default=None)
+    p_dep.add_argument("--mode", choices=("copy", "link", "junction", "symlink"), default=None)
+    p_dep.add_argument("--local-only", action="store_true", help="Write deployed path into target .git/info/exclude")
+    p_dep.add_argument("--trial", action="store_true", help="Mark deployment as a real-project canary trial")
+    p_dep.add_argument("--allow-high-risk", action="store_true")
+
+    p_dp = sub.add_parser("deploy-profile", parents=[common], help="Deploy an entire Profile to a target")
+    p_dp.add_argument("profile")
+    p_dp.add_argument("--to", dest="target_alias", required=True)
+    p_dp.add_argument("--mode", choices=("copy", "link", "junction", "symlink"), default=None)
+    p_dp.add_argument("--local-only", action="store_true")
+    p_dp.add_argument("--allow-high-risk", action="store_true")
+
+    p_ud = sub.add_parser("undeploy", parents=[common], help="Remove a deployed skill and clean .git/info/exclude")
+    p_ud.add_argument("skill_id")
+    p_ud.add_argument("--from", dest="target_alias", required=True)
+
+    sub.add_parser("deploy-status", parents=[common], help="Check synced/outdated/drifted/missing deployments")
+
+    p_sy = sub.add_parser("sync", parents=[common], help="Sync outdated deployments from vault")
+    p_sy.add_argument("--to", dest="target_alias", default=None)
+    p_sy.add_argument("--skill", dest="skill_id", default=None)
+    p_sy.add_argument("--force", action="store_true", help="Overwrite drifted targets")
+    p_sy.add_argument("--allow-high-risk", action="store_true")
+
+    p_pb = sub.add_parser("pull-back", parents=[common], help="Preview or backport target project edits into custom/")
+    p_pb.add_argument("skill_id")
+    p_pb.add_argument("--from", dest="target_alias", required=True)
+    p_pb.add_argument("--apply", action="store_true", help="Apply backport into custom/")
+
+    return parser
+
+
+def _handle_init(args: argparse.Namespace) -> dict[str, Any]:
+    target_dir = args.directory
+    set_default = args.set_default
+    init_git = args.git
+
+    if not target_dir:
+        default_dir = str((Path.home() / "my-skill-lab").resolve())
+        if sys.stdin.isatty() and not args.as_json:
+            print("Welcome to skill-lab! Let's choose a folder for your personal Skills vault.")
+            entered = input(f"Skills vault folder [{default_dir}]: ").strip()
+            target_dir = entered or default_dir
+            if not set_default:
+                ans = input("Set as default workspace in ~/.skill-lab/config.json? [Y/n]: ").strip().lower()
+                set_default = ans in ("", "y", "yes")
+            if not init_git:
+                ans_g = input("Initialize a standalone Git repo in this vault for private backup? [Y/n]: ").strip().lower()
+                init_git = ans_g in ("", "y", "yes")
+        else:
+            target_dir = default_dir
+
+    return init_workspace(target_dir, set_default=set_default, init_git=init_git, force=args.force)
+
+
+def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
+    cmd = args.command
+
+    if cmd == "init":
+        res = _handle_init(args)
+        lines = [
+            f"Initialized skill-lab workspace: {res['workspace']}",
+            f"Installed meta-skills: {', '.join(res['meta_skills_installed'])}",
+            f"Offline dashboard: {res['dashboard_html']}",
+        ]
+        if res["set_as_default"]:
+            lines.append("Saved as default workspace in ~/.skill-lab/config.json")
+        for w in res.get("warnings", []):
+            lines.append(f"WARNING: {w}")
+        return (res, "\n".join(lines))
+
+    if cmd == "workspace":
+        if args.ws_cmd == "show":
+            res = show_workspace_status(args.workspace)
+            text = (
+                f"Active workspace : {res['active_workspace'] or '(none)'}\n"
+                f"Default workspace: {res['default_workspace'] or '(none)'}\n"
+                f"Global config    : {res['global_config_path']}"
+            )
+            return (res, text)
+        res = use_workspace(args.directory)
+        return (res, f"Default workspace switched to: {res['default_workspace']}")
+
+    if cmd == "demo":
+        res = create_demo_workspace(args.directory, set_default=args.set_default)
+        lines = [
+            f"Demo workspace ready: {res['workspace']}",
+            f"Seeded skills: {', '.join(res['seeded_skills'])}",
+            f"Dashboard: {res['dashboard_html']}",
+            "",
+            "Try these commands:",
+            *[f"  {c}" for c in res["next_steps"]],
+        ]
+        return (res, "\n".join(lines))
+
+    ws = resolve_workspace(args.workspace)
+
+    if cmd == "wish":
+        if args.wish_cmd == "add":
+            res = wish_add(ws, args.url, note=args.note, category=args.category)
+            return (res, f"Saved to wishlist: {res['url']}")
+        if args.wish_cmd == "list":
+            items = wish_list(ws)
+            lines = [f"{i+1}. {it['url']}  ({it.get('category') or '-'})  {it.get('note', '')}" for i, it in enumerate(items)]
+            return ({"count": len(items), "items": items}, "\n".join(lines) or "Wishlist is empty.")
+        if args.wish_cmd == "remove":
+            res = wish_remove(ws, args.target)
+            return (res, f"Removed from wishlist: {res['url']}")
+        res = wish_import_all(ws, force=args.force)
+        return (res, f"Wishlist import finished: {res['imported_count']} imported, {res['failed_count']} failed/skipped.")
+
+    if cmd == "import-local":
+        res = import_local(ws, args.path, skill_id=args.skill_id, category=args.category, force=args.force)
+        return (res, f"Imported `{res['id']}` (risk={res['risk_level']}, os={res['os_compat']}, license={res['license']}, ~{res['metadata_tokens']} meta / ~{res['total_bundle_tokens']} bundle tok)")
+
+    if cmd == "import-git":
+        if args.scan:
+            res = scan_git(ws, args.url, ref=args.ref)
+            lines = [f"Repo: {res['repo_url']} ({res['ref']} @ {res['commit'][:8]}) — {res['count']} skill(s)"]
+            for c in res["candidates"]:
+                dup = f" [DUP of {c['duplicate_of']}]" if c["duplicate_of"] else ""
+                lines.append(f"  - {c['name']} ({c['subpath'] or '.'}) | risk={c['risk_level']} | ~{c['metadata_tokens']} tok{dup}")
+            return (res, "\n".join(lines))
+        res = import_git(
+            ws,
+            args.url,
+            subpath=args.subpath,
+            ref=args.ref,
+            skills=_split_csv(args.skills),
+            import_all=args.import_all,
+            skill_id=args.skill_id,
+            category=args.category,
+            force=args.force,
+        )
+        ids = ", ".join(x["id"] for x in res["imported"])
+        return (res, f"Imported {res['imported_count']} skill(s): {ids}")
+
+    if cmd == "import-url":
+        res = import_url(ws, args.url, skill_id=args.skill_id, category=args.category, force=args.force)
+        if "imported" in res:
+            ids = ", ".join(x["id"] for x in res["imported"])
+            return (res, f"Imported {res['imported_count']} skill(s) from URL: {ids}")
+        return (res, f"Imported `{res['id']}` from URL (risk={res['risk_level']}, license={res['license']})")
+
+    if cmd == "import-npx":
+        res = import_npx(ws, args.package, skill_id=args.skill_id, category=args.category, force=args.force)
+        ids = ", ".join(x["id"] for x in res["imported"])
+        return (res, f"Captured {res['imported_count']} skill(s) via npx: {ids}")
+
+    if cmd == "ingest":
+        from_path = None
+        target_alias = None
+        if args.from_source:
+            targets_cfg = read_json(ws.targets_local, {"targets": {}}) or {"targets": {}}
+            if args.from_source in (targets_cfg.get("targets") or {}):
+                target_alias = args.from_source
+            else:
+                from_path = args.from_source
+        res = ingest_skills(ws, from_path=from_path, target_alias=target_alias, clean_source=args.clean_source, force=args.force)
+        return (res, f"Ingested {res['imported_count']} skill(s); skipped {len(res['skipped'])}.")
+
+    if cmd == "new":
+        res = create_new_skill(ws, args.skill_id, description=args.description, category=args.category, license_name=args.license_name)
+        return (res, f"Created original skill `{res['id']}` at {res['skill_dir']}")
+
+    if cmd == "check-updates":
+        res = check_updates(ws, skill_id=args.skill_id)
+        lines = [f"Checked {res['checked_count']} git-tracked skill(s); {res['updates_count']} update(s) available."]
+        for u in res["updates"]:
+            lines.append(f"  - {u['id']}: {u['local_commit'][:8]} -> {u['remote_commit'][:8]}")
+        return (res, "\n".join(lines))
+
+    if cmd == "update":
+        res = update_upstream(ws, args.skill_id)
+        msg = f"Updated `{res['id']}` upstream (changed={res['changed']}, risk={res['risk_level']})"
+        if res["upstream_updated"]:
+            msg += f"\nNOTICE: Local custom/ exists; run `skill-lab diff {res['id']} --mode 3way` to merge upstream changes."
+        return (res, msg)
+
+    if cmd == "prune-rejected":
+        res = prune_rejected(ws, dry_run=args.dry_run)
+        prefix = "[DRY-RUN] Would prune" if res["dry_run"] else "Pruned"
+        return (res, f"{prefix} {res['pruned_count']} rejected skill(s), freeing {res['freed_bytes']} bytes (metadata & reports preserved).")
+
+    if cmd == "audit":
+        res = audit_skill(ws, args.skill_id, variant=args.variant)
+        sec = res["security"]
+        env = res["environment"]
+        lines = [
+            f"Audit `{res['id']}` ({res['variant']}): risk={sec['risk_level']} (reviewed={res['reviewed']}) | os_compat={env['os_compat']}",
+            f"CLI tools — installed: {', '.join(res['local_cli']['installed']) or 'none'} | missing: {', '.join(res['local_cli']['missing']) or 'none'}",
+        ]
+        for f in sec["findings"]:
+            lines.append(f"  [{f['severity'].upper()}] {f['rule_id']} at {f['file']}:{f['line']} — {f['plain_explanation']}")
+        return (res, "\n".join(lines))
+
+    if cmd == "risk-review":
+        approved = False if args.revoke else bool(args.approved)
+        res = review_risk(ws, args.skill_id, approved=approved, note=args.note)
+        return (res, f"Updated security review for `{res['id']}`: reviewed={res['reviewed']}")
+
+    if cmd == "list":
+        items = list_skills(
+            ws,
+            category=args.category,
+            status=args.status,
+            tag=args.tag,
+            risk=args.risk,
+            eval_level=args.eval_level,
+            query=args.query,
+        )
+        lines = []
+        for m in items:
+            v = m.get("active_variant", "upstream")
+            risk = ((m.get("security") or {}).get(v) or (m.get("security") or {}).get("upstream") or {}).get("risk_level", "low")
+            score = (m.get("rating") or {}).get("overall")
+            score_s = f"{score}" if score is not None else "-"
+            lines.append(
+                f"{m['id']:28s} | {m.get('category',''):24s} | {m.get('status',''):10s} | {m.get('eval_level','L0'):2s} | {score_s:4s} | risk={risk:6s} | {m.get('summary') or m.get('description','')[:45]}"
+            )
+        return ({"count": len(items), "skills": items}, "\n".join(lines) or "No matching skills.")
+
+    if cmd == "show":
+        res = get_skill_detail(ws, args.skill_id)
+        m = res["meta"]
+        lines = [
+            f"ID       : {m['id']} ({m.get('category')})",
+            f"Status   : {m.get('status')} | Eval: {m.get('eval_level')} | Variant: {m.get('active_variant')} | Rating: {(m.get('rating') or {}).get('overall')}",
+            f"Summary  : {m.get('summary') or '(none)'}",
+            f"License  : {(m.get('source') or {}).get('license', 'Unknown')} | Source: {(m.get('source') or {}).get('url') or (m.get('source') or {}).get('type')}",
+            f"Active   : {'YES' if res['active'] else 'no'} | Deployments: {len(res['deployments'])}",
+            f"Reports  : {res['reports']['analysis']}",
+        ]
+        return (res, "\n".join(lines))
+
+    if cmd == "meta":
+        rating_dict = {}
+        for k in ("overall", "safety", "quality", "reliability", "cost"):
+            val = getattr(args, k)
+            if val is not None:
+                rating_dict[k] = val
+        app_dict = {}
+        if args.use_when is not None:
+            app_dict["use_when"] = _split_csv(args.use_when)
+        if args.avoid_when is not None:
+            app_dict["avoid_when"] = _split_csv(args.avoid_when)
+        if args.tech_stack is not None:
+            app_dict["tech_stack"] = _split_csv(args.tech_stack)
+        if args.stage is not None:
+            app_dict["workflow_stage"] = _split_csv(args.stage)
+        if args.skill_type is not None:
+            app_dict["skill_type"] = args.skill_type
+
+        res = update_meta(
+            ws,
+            args.skill_id,
+            summary=args.summary,
+            category=args.category,
+            tags=_split_csv(args.tags),
+            status=args.status,
+            eval_level=args.eval_level,
+            rating=rating_dict or None,
+            applicability=app_dict or None,
+            caveats=_split_csv(args.caveats),
+            notes=args.notes,
+            active_variant=args.active_variant,
+        )
+        return (res, f"Updated metadata for `{res['id']}` (status={res['status']}, eval_level={res['eval_level']}, category={res['category']})")
+
+    if cmd == "catalog-brief":
+        res = export_catalog_brief(ws, include_rejected=args.include_rejected)
+        lines = [f"Catalog brief: {res['skill_count']} skill(s), {len(res['rejected_pitfalls'])} rejected pitfall(s)."]
+        for s in res["skills"]:
+            lines.append(f"  - [{s['eval_level']}|{s['status']}] {s['id']} ({s['category']}): {s['summary']}")
+        return (res, "\n".join(lines))
+
+    if cmd == "compare":
+        res = compare_skills(ws, args.skill_ids, save_slug=args.save_slug, title=args.title)
+        lines = [f"Compared: {', '.join(res['skills'])}", f"Common terms: {', '.join(res['common_terms'][:15]) or '(none)'}"]
+        for r in res["rows"]:
+            lines.append(
+                f"  - {r['id']}: status={r['status']}, eval={r['eval_level']}, score={r['overall']}, tok={r['metadata_tokens']}/{r['skill_md_tokens']}/{r['total_bundle_tokens']}, risk={r['risk_level']}"
+            )
+        if res["saved_file"]:
+            lines.append(f"Saved report: {res['saved_file']}")
+        return (res, "\n".join(lines))
+
+    if cmd == "comparisons":
+        items = list_comparisons(ws)
+        lines = [f"  - {c['slug']}: {c['title']} ({c['file']})" for c in items]
+        return ({"count": len(items), "comparisons": items}, "\n".join(lines) or "No comparison reports yet.")
+
+    if cmd == "supersede":
+        res = supersede_skill(ws, args.old_id, args.winner_id, reason=args.reason, comparison_slug=args.comparison_slug)
+        return (res, f"Marked `{res['superseded']}` as rejected and superseded by `{res['winner']}`.")
+
+    if cmd == "recommend":
+        res = recommend_for_scenario(
+            ws,
+            args.query,
+            top_n=args.top,
+            stage=args.stage,
+            stack=args.stack,
+            include_inbox=not args.verified_only,
+        )
+        lines = [f"Recommendations for: {res['query']}"]
+        if res["recommended"]:
+            lines.append("Verified Vault Picks:")
+            for r in res["recommended"]:
+                cav = f" | Caveats: {'; '.join(r['caveats'])}" if r["caveats"] else ""
+                lines.append(f"  * [{r['eval_level']}|{r['status']}] {r['id']} (score={r['score']}, rating={r['overall_rating']}) — {r['summary']}{cav}")
+        if res["vault_candidates"]:
+            lines.append("Unverified Vault Candidates:")
+            for r in res["vault_candidates"]:
+                lines.append(f"  - [{r['eval_level']}|{r['status']}] {r['id']} (score={r['score']}) — {r['summary']}")
+        if res["rejected_warnings"]:
+            lines.append("Past Pitfall Warnings (Rejected):")
+            for w in res["rejected_warnings"]:
+                alt = f" -> Use `{w['superseded_by']}` instead" if w["superseded_by"] else ""
+                lines.append(f"  ! {w['id']}: {w['rejection_reason']}{alt}")
+        bh = res["bundle_health"]
+        lines.append(
+            f"Bundle Health: ~{bh['budget']['total_metadata_tokens']} always-on tok | {len(bh['collisions'])} collision(s) | missing CLI: {', '.join(bh['missing_cli_tools']) or 'none'}"
+        )
+        return (res, "\n".join(lines))
+
+    if cmd == "activate":
+        res = activate_skill(ws, args.skill_id, variant=args.variant, mode=args.mode, allow_high_risk=args.allow_high_risk)
+        return (res, f"Activated `{res['id']}` ({res['variant']}, mode={res['mode']}) at {res['mount_path']}\n{res['note']}")
+
+    if cmd == "deactivate":
+        res = deactivate_skill(ws, args.skill_id, all_skills=args.all_skills)
+        return (res, f"Deactivated {res['deactivated_count']} skill(s): {', '.join(res['deactivated']) or 'none'}")
+
+    if cmd == "active":
+        res = list_active(ws)
+        lines = [f"  - {a['id']} ({a['variant']}, mode={a['mode']}, on_disk={a['present_on_disk']})" for a in res["active"]]
+        return (res, "\n".join(lines) or "No trial skills currently activated.")
+
+    if cmd == "customize":
+        res = customize_skill(ws, args.skill_id)
+        return (res, f"Prepared custom/ + base/ for `{res['id']}` at {res['custom_dir']}")
+
+    if cmd == "diff":
+        res = diff_skill(ws, args.skill_id, mode=args.mode)
+        if args.mode == "3way":
+            parts = []
+            for label, key in (
+                ("=== BASE -> UPSTREAM (What upstream changed) ===", "base_to_upstream"),
+                ("=== BASE -> CUSTOM (What you customized) ===", "base_to_custom"),
+                ("=== UPSTREAM -> CUSTOM (Current net diff) ===", "upstream_to_custom"),
+            ):
+                block = res[key]
+                parts.append(label)
+                if not block["has_changes"]:
+                    parts.append("  (no differences)")
+                else:
+                    for fd in block["files"]:
+                        parts.append(fd["diff"] or f"  [{fd['status']}] {fd['file']}")
+            return (res, "\n".join(parts))
+        block = res["diff"]
+        if not block["has_changes"]:
+            return (res, f"No differences for `{args.skill_id}` ({args.mode}).")
+        return (res, "\n".join(fd["diff"] or f"[{fd['status']}] {fd['file']}" for fd in block["files"]))
+
+    if cmd == "mark-merged":
+        res = mark_merged(ws, args.skill_id)
+        return (res, f"Advanced base/ to latest upstream/ for `{res['id']}` (upstream_updated=False).")
+
+    if cmd == "reset-custom":
+        res = reset_custom(ws, args.skill_id, confirm=args.confirm)
+        return (res, f"Reset `{res['id']}` back to upstream/.")
+
+    if cmd == "collisions":
+        lab_cfg = read_json(ws.lab_config, default_lab_config()) or default_lab_config()
+        metas = [i["meta"] for i in resolve_profile(ws, args.profile)["skills"]] if args.profile else [
+            m for m in load_all_metas(ws) if m.get("status") != "rejected"
+        ]
+        cols = detect_collisions(
+            metas,
+            warn_threshold=float(lab_cfg.get("collision_jaccard_warn", 0.25)),
+            high_threshold=float(lab_cfg.get("collision_jaccard_high", 0.45)),
+        )
+        lines = [
+            f"  [{c['severity'].upper()}] {c['skill_a']} <-> {c['skill_b']} (jaccard={c['similarity']}, shared={', '.join(c['shared_terms'])})"
+            for c in cols
+        ]
+        return ({"count": len(cols), "collisions": cols}, "\n".join(lines) or "No trigger collisions detected.")
+
+    if cmd == "budget":
+        lab_cfg = read_json(ws.lab_config, default_lab_config()) or default_lab_config()
+        metas = [i["meta"] for i in resolve_profile(ws, args.profile)["skills"]] if args.profile else [
+            m for m in load_all_metas(ws) if m.get("status") != "rejected"
+        ]
+        res = compute_budget(
+            metas,
+            single_desc_warn=int(lab_cfg.get("single_description_token_warn", 150)),
+            total_metadata_warn=int(lab_cfg.get("profile_metadata_token_warn", 2500)),
+        )
+        lines = [
+            f"Skills: {res['skill_count']} | Always-on metadata: ~{res['total_metadata_tokens']} tok | SKILL.md: ~{res['total_skill_md_tokens']} tok | Full bundle: ~{res['total_bundle_tokens']} tok"
+        ]
+        for w in res["warnings"]:
+            lines.append(f"  WARNING: {w}")
+        return (res, "\n".join(lines))
+
+    if cmd == "reindex":
+        res = rebuild_index(ws)
+        return (res, f"Reindexed {res['skill_count']} skill(s) and {res['comparison_count']} comparison(s) -> {res['catalog_md']}")
+
+    if cmd == "dashboard":
+        res = generate_dashboard(ws)
+        return (res, f"Generated offline dashboard: {res['dashboard_html']}")
+
+    if cmd == "doctor":
+        res = run_doctor(ws, fix=args.fix)
+        lines = [f"Doctor: healthy={res['healthy']}, issues={res['issue_count']}, fixed={res['fixed_count']}"]
+        for iss in res["issues"]:
+            lines.append(f"  - [{iss['kind']}] {iss['message']}")
+        for fx in res["fixes"]:
+            lines.append(f"  + FIXED: {fx}")
+        return (res, "\n".join(lines))
+
+    if cmd == "profile":
+        if args.prof_cmd == "list":
+            items = list_profiles(ws)
+            lines = [f"  - {p['name']} ({p['skill_count']} skills): {p['description']}" for p in items]
+            return ({"profiles": items}, "\n".join(lines) or "No profiles configured.")
+        res = check_profile(ws, args.name)
+        lines = [
+            f"Profile `{res['profile']}` ({res['skill_count']} skills): ~{res['budget']['total_metadata_tokens']} always-on tok | {len(res['collisions'])} collision(s) | {len(res['high_risk_unreviewed'])} high-risk",
+            f"Missing local CLIs: {', '.join(res['local_cli']['missing']) or 'none'}",
+        ]
+        return (res, "\n".join(lines))
+
+    if cmd == "export-curated":
+        res = export_curated(ws, profile_name=args.profile, out_dir=args.out, allow_high_risk=args.allow_high_risk)
+        return (res, f"Exported {res['exported_count']} skill(s) to {res['out_dir']}\nAttributions: {res['attributions_file']}")
+
+    if cmd == "pack":
+        if args.pk_cmd == "export":
+            res = pack_export(ws, args.profile, output_path=args.output, pack_title=args.title, author=args.author)
+            return (res, f"Exported Skill Pack ({res['skill_count']} skills) -> {res['output_path']}")
+        res = pack_import(ws, args.pack_file, force=args.force)
+        return (res, f"Imported Skill Pack `{res['pack_title']}`: {res['imported_count']} imported, {res['skipped_count']} skipped, {res['failed_count']} failed.")
+
+    if cmd == "target":
+        if args.tgt_cmd == "init":
+            res = target_init(ws)
+            return (res, f"Detected/initialized targets: added {', '.join(res['added']) or 'none'} (total {res['total_targets']}).")
+        if args.tgt_cmd == "add":
+            res = target_add(ws, args.alias, args.paths, mode=args.mode, scope=args.scope, description=args.description)
+            return (res, f"Saved target `{res['alias']}` ({res['config']['mode']}): {', '.join(res['config']['paths'])}")
+        items = target_list(ws)
+        lines = [f"  - {t['alias']} [{t.get('scope')}|{t.get('mode')}]: {', '.join(t['paths'])}" for t in items]
+        return ({"targets": items}, "\n".join(lines) or "No targets configured.")
+
+    if cmd == "deploy":
+        res = deploy_skill(
+            ws,
+            args.skill_id,
+            args.target_alias,
+            variant=args.variant,
+            mode=args.mode,
+            local_only=args.local_only,
+            trial=args.trial,
+            allow_high_risk=args.allow_high_risk,
+        )
+        lines = [f"Deployed `{res['skill_id']}` ({res['variant']}) -> `{res['target_alias']}` ({res['deployed_count']} path(s), local_only={res['local_only']})"]
+        for w in res["warnings"]:
+            lines.append(f"  WARNING: {w}")
+        return (res, "\n".join(lines))
+
+    if cmd == "deploy-profile":
+        res = deploy_profile(
+            ws,
+            args.profile,
+            args.target_alias,
+            mode=args.mode,
+            local_only=args.local_only,
+            allow_high_risk=args.allow_high_risk,
+        )
+        return (res, f"Deployed profile `{res['profile']}` ({res['deployed_skills']} skills) -> `{res['target_alias']}`")
+
+    if cmd == "undeploy":
+        res = undeploy_skill(ws, args.skill_id, args.target_alias)
+        return (res, f"Undeployed `{res['skill_id']}` from `{res['target_alias']}` ({len(res['removed_paths'])} path(s) removed, {res['git_exclude_cleaned']} exclude entry cleaned).")
+
+    if cmd == "deploy-status":
+        res = check_deployments(ws)
+        lines = [f"Deployments: {res['total']} total — {res['summary']}"]
+        for d in res["deployments"]:
+            flags = []
+            if d.get("local_only"):
+                flags.append("local-only")
+            if d.get("trial"):
+                flags.append("trial")
+            flag_s = f" [{','.join(flags)}]" if flags else ""
+            lines.append(f"  - [{d['state'].upper():8s}] {d['skill_id']} ({d['variant']}) -> {d['target_alias']} ({d['mode']}){flag_s}")
+        return (res, "\n".join(lines))
+
+    if cmd == "sync":
+        res = sync_deployments(ws, target_alias=args.target_alias, skill_id=args.skill_id, force=args.force, allow_high_risk=args.allow_high_risk)
+        lines = [f"Synced {res['synced_count']} deployment(s); skipped {res['skipped_drifted_count']} drifted."]
+        for s in res["skipped_drifted"]:
+            lines.append(f"  ! DRIFTED: {s['skill_id']} -> {s['target_alias']} ({s['hint']})")
+        return (res, "\n".join(lines))
+
+    if cmd == "pull-back":
+        res = pull_back(ws, args.skill_id, args.target_alias, apply=args.apply)
+        if not res["applied"]:
+            diff_b = res["diff"]
+            if not diff_b["has_changes"]:
+                return (res, f"No differences between lab and `{args.target_alias}` for `{args.skill_id}`.")
+            diff_txt = "\n".join(fd["diff"] or f"[{fd['status']}] {fd['file']}" for fd in diff_b["files"])
+            return (res, f"Preview pull-back `{args.skill_id}` from `{args.target_alias}` (pass --apply to commit into custom/):\n{diff_txt}")
+        return (res, f"Backported edits for `{res['skill_id']}` from `{args.target_alias}` into custom/ (risk={res['risk_level']}).")
+
+    raise SkillLabError(f"Unhandled command: {cmd}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    try:
+        payload, text = _dispatch(args)
+        _emit(payload, as_json=bool(args.as_json), text=text)
+        return EXIT_OK
+    except SkillLabError as exc:
+        err_payload = {"error": exc.message, "exit_code": exc.exit_code, "details": exc.details}
+        if args.as_json:
+            print(json.dumps(err_payload, indent=2, ensure_ascii=False), file=sys.stderr)
+        else:
+            print(f"Error: {exc.message}", file=sys.stderr)
+            if exc.details.get("findings"):
+                for f in exc.details["findings"]:
+                    print(
+                        f"  [{f['severity'].upper()}] {f['rule_id']} ({f['file']}:{f['line']}): {f['plain_explanation']}",
+                        file=sys.stderr,
+                    )
+        return exc.exit_code
+    except Exception as exc:
+        if args.as_json:
+            print(json.dumps({"error": str(exc), "exit_code": EXIT_ERROR}, ensure_ascii=False), file=sys.stderr)
+        else:
+            print(f"Unexpected error: {exc}", file=sys.stderr)
+        return EXIT_ERROR

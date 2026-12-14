@@ -1,0 +1,413 @@
+"""Multi-target deployment (copy/link, multi-IDE path groups, --local-only stealth, --trial), sync, undeploy, and pull-back."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from ..fs_utils import (
+    add_git_exclude,
+    atomic_write_json,
+    copy_directory,
+    create_link_mount,
+    hash_directory,
+    is_link_mount,
+    normalize_deploy_mode,
+    read_json,
+    remove_git_exclude,
+    remove_mount,
+)
+from ..models import SkillLabError, now_iso
+from ..paths import WorkspacePaths
+from .activate_service import enforce_security_gate
+from .customize_service import _diff_two_dirs, customize_skill
+from .index_service import rebuild_index
+from .init_service import detect_local_agent_targets
+from .library_service import _load_meta_or_raise, _save_meta, inspect_variant_dir
+from .profile_service import resolve_profile
+
+
+def _load_targets(ws: WorkspacePaths) -> dict[str, Any]:
+    data = read_json(ws.targets_local, {"targets": {}}) or {"targets": {}}
+    return dict(data.get("targets") or {})
+
+
+def _save_targets(ws: WorkspacePaths, targets: dict[str, Any]) -> None:
+    atomic_write_json(ws.targets_local, {"targets": targets})
+
+
+def _load_deployments(ws: WorkspacePaths) -> list[dict[str, Any]]:
+    data = read_json(ws.deployments_json, {"deployments": []}) or {"deployments": []}
+    return list(data.get("deployments") or [])
+
+
+def _save_deployments(ws: WorkspacePaths, deployments: list[dict[str, Any]]) -> None:
+    atomic_write_json(ws.deployments_json, {"deployments": deployments})
+
+
+def target_init(ws: WorkspacePaths) -> dict[str, Any]:
+    targets = _load_targets(ws)
+    detected = detect_local_agent_targets()
+    added: list[str] = []
+    for item in detected:
+        alias = item["alias"]
+        if alias not in targets and (item["exists"] or item["parent_exists"] or alias == "global-agents"):
+            targets[alias] = {
+                "scope": "global",
+                "mode": "copy",
+                "paths": [item["raw_path"]],
+                "description": item["description"],
+            }
+            added.append(alias)
+    _save_targets(ws, targets)
+    return {"added": added, "total_targets": len(targets), "targets": targets}
+
+
+def target_add(
+    ws: WorkspacePaths,
+    alias: str,
+    paths: list[str],
+    *,
+    mode: str = "copy",
+    scope: str = "project",
+    description: str = "",
+) -> dict[str, Any]:
+    norm_mode = normalize_deploy_mode(mode, default="copy")
+    if not paths:
+        raise SkillLabError("At least one target directory path is required.")
+    targets = _load_targets(ws)
+    resolved_paths = [str(Path(p).expanduser().resolve()) if not p.startswith("~") else p for p in paths]
+    targets[alias] = {
+        "scope": scope,
+        "mode": norm_mode,
+        "paths": resolved_paths,
+        "description": description,
+    }
+    _save_targets(ws, targets)
+    return {"alias": alias, "config": targets[alias]}
+
+
+def target_list(ws: WorkspacePaths) -> list[dict[str, Any]]:
+    targets = _load_targets(ws)
+    out = []
+    for alias, cfg in sorted(targets.items()):
+        resolved = [str(Path(p).expanduser().resolve()) for p in cfg.get("paths", [])]
+        out.append({"alias": alias, **cfg, "resolved_paths": resolved})
+    return out
+
+
+def deploy_skill(
+    ws: WorkspacePaths,
+    skill_id: str,
+    target_alias: str,
+    *,
+    variant: str | None = None,
+    mode: str | None = None,
+    local_only: bool = False,
+    trial: bool = False,
+    allow_high_risk: bool = False,
+) -> dict[str, Any]:
+    targets = _load_targets(ws)
+    if target_alias not in targets:
+        raise SkillLabError(
+            f"Unknown target `{target_alias}`. Run `skill-lab target list` or `skill-lab target add {target_alias} <path>`."
+        )
+    tcfg = targets[target_alias]
+    meta = _load_meta_or_raise(ws, skill_id)
+    chosen_variant = variant or meta.get("active_variant", "upstream")
+    insp = enforce_security_gate(ws, meta, chosen_variant, allow_high_risk=allow_high_risk)
+
+    req_mode = normalize_deploy_mode(mode, default=tcfg.get("mode", "copy"))
+    src_dir = ws.skill_variant_dir(skill_id, chosen_variant)
+    src_hash = insp["dir_hash"]
+
+    deployments = _load_deployments(ws)
+    deployed_entries: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+    for raw_path in tcfg.get("paths", []):
+        target_root = Path(raw_path).expanduser().resolve()
+        dst_dir = target_root / skill_id
+
+        warn = None
+        if req_mode == "link":
+            actual_mode, warn = create_link_mount(src_dir, dst_dir)
+        else:
+            copy_directory(src_dir, dst_dir)
+            actual_mode = "copy"
+        if warn:
+            warnings.append(warn)
+
+        git_excluded = False
+        if local_only:
+            ok, msg = add_git_exclude(dst_dir, skill_id)
+            git_excluded = ok
+            if not ok and msg:
+                warnings.append(msg)
+
+        record = {
+            "skill_id": skill_id,
+            "target_alias": target_alias,
+            "target_path": str(dst_dir),
+            "variant": chosen_variant,
+            "mode": actual_mode,
+            "local_only": bool(local_only),
+            "git_excluded": git_excluded,
+            "trial": bool(trial),
+            "source_hash": src_hash,
+            "deployed_hash": hash_directory(dst_dir),
+            "deployed_at": now_iso(),
+        }
+        # Upsert by (skill_id, target_alias, target_path)
+        deployments = [
+            d
+            for d in deployments
+            if not (
+                d.get("skill_id") == skill_id
+                and d.get("target_alias") == target_alias
+                and d.get("target_path") == str(dst_dir)
+            )
+        ]
+        deployments.append(record)
+        deployed_entries.append(record)
+
+    _save_deployments(ws, deployments)
+    return {
+        "skill_id": skill_id,
+        "target_alias": target_alias,
+        "variant": chosen_variant,
+        "local_only": local_only,
+        "trial": trial,
+        "deployed_count": len(deployed_entries),
+        "entries": deployed_entries,
+        "warnings": warnings,
+    }
+
+
+def deploy_profile(
+    ws: WorkspacePaths,
+    profile_name: str,
+    target_alias: str,
+    *,
+    mode: str | None = None,
+    local_only: bool = False,
+    allow_high_risk: bool = False,
+) -> dict[str, Any]:
+    resolved = resolve_profile(ws, profile_name)
+    results = []
+    for item in resolved["skills"]:
+        res = deploy_skill(
+            ws,
+            item["id"],
+            target_alias,
+            variant=item["variant"],
+            mode=mode,
+            local_only=local_only,
+            allow_high_risk=allow_high_risk,
+        )
+        results.append(res)
+    return {
+        "profile": profile_name,
+        "target_alias": target_alias,
+        "deployed_skills": len(results),
+        "results": results,
+    }
+
+
+def undeploy_skill(ws: WorkspacePaths, skill_id: str, target_alias: str) -> dict[str, Any]:
+    """Cleanly remove a deployed skill from target_alias and strip any managed .git/info/exclude entries."""
+    deployments = _load_deployments(ws)
+    targets = _load_targets(ws)
+
+    matched = [
+        d for d in deployments if d.get("skill_id") == skill_id and d.get("target_alias") == target_alias
+    ]
+    remaining = [
+        d for d in deployments if not (d.get("skill_id") == skill_id and d.get("target_alias") == target_alias)
+    ]
+
+    removed_paths: list[str] = []
+    exclude_cleaned = 0
+
+    candidate_paths: set[Path] = {Path(d["target_path"]) for d in matched}
+    if target_alias in targets:
+        for raw_p in targets[target_alias].get("paths", []):
+            candidate_paths.add(Path(raw_p).expanduser().resolve() / skill_id)
+
+    for dst in sorted(candidate_paths):
+        if dst.exists() or dst.is_symlink():
+            remove_mount(dst)
+            removed_paths.append(str(dst))
+        if remove_git_exclude(dst, skill_id):
+            exclude_cleaned += 1
+
+    _save_deployments(ws, remaining)
+    return {
+        "skill_id": skill_id,
+        "target_alias": target_alias,
+        "removed_paths": removed_paths,
+        "git_exclude_cleaned": exclude_cleaned,
+    }
+
+
+def check_deployments(ws: WorkspacePaths) -> dict[str, Any]:
+    """Inspect all recorded deployments and classify each as synced, outdated, drifted, or missing."""
+    deployments = _load_deployments(ws)
+    items: list[dict[str, Any]] = []
+    counts = {"synced": 0, "outdated": 0, "drifted": 0, "missing": 0, "source_missing": 0}
+
+    for rec in deployments:
+        sid = rec["skill_id"]
+        variant = rec.get("variant", "upstream")
+        dst = Path(rec["target_path"])
+        src = ws.skill_variant_dir(sid, variant)
+
+        if not src.exists():
+            status = "source_missing"
+        elif not dst.exists() and not dst.is_symlink():
+            status = "missing"
+        elif is_link_mount(dst):
+            status = "synced"
+        else:
+            cur_src_hash = hash_directory(src)
+            cur_dst_hash = hash_directory(dst)
+            recorded_deployed_hash = rec.get("deployed_hash") or rec.get("source_hash")
+            if cur_dst_hash != recorded_deployed_hash and cur_dst_hash != cur_src_hash:
+                status = "drifted"
+            elif cur_src_hash != cur_dst_hash:
+                status = "outdated"
+            else:
+                status = "synced"
+
+        counts[status] = counts.get(status, 0) + 1
+        items.append({**rec, "state": status})
+
+    return {"total": len(items), "summary": counts, "deployments": items}
+
+
+def sync_deployments(
+    ws: WorkspacePaths,
+    *,
+    target_alias: str | None = None,
+    skill_id: str | None = None,
+    force: bool = False,
+    allow_high_risk: bool = False,
+) -> dict[str, Any]:
+    """Synchronize outdated (and optionally missing/drifted) deployments from vault."""
+    report = check_deployments(ws)
+    synced: list[dict[str, Any]] = []
+    skipped_drifted: list[dict[str, Any]] = []
+
+    for item in report["deployments"]:
+        if target_alias and item["target_alias"] != target_alias:
+            continue
+        if skill_id and item["skill_id"] != skill_id:
+            continue
+        state = item["state"]
+        if state == "synced":
+            continue
+        if state == "drifted" and not force:
+            skipped_drifted.append(
+                {
+                    "skill_id": item["skill_id"],
+                    "target_alias": item["target_alias"],
+                    "target_path": item["target_path"],
+                    "hint": f"Use `skill-lab pull-back {item['skill_id']} --from {item['target_alias']}` to keep target edits, or pass --force to overwrite.",
+                }
+            )
+            continue
+        if state in ("outdated", "missing", "drifted"):
+            res = deploy_skill(
+                ws,
+                item["skill_id"],
+                item["target_alias"],
+                variant=item.get("variant"),
+                mode=item.get("mode"),
+                local_only=bool(item.get("local_only", False)),
+                trial=bool(item.get("trial", False)),
+                allow_high_risk=allow_high_risk,
+            )
+            synced.append({"skill_id": item["skill_id"], "target_alias": item["target_alias"], "result": res})
+
+    return {
+        "synced_count": len(synced),
+        "skipped_drifted_count": len(skipped_drifted),
+        "synced": synced,
+        "skipped_drifted": skipped_drifted,
+    }
+
+
+def pull_back(
+    ws: WorkspacePaths,
+    skill_id: str,
+    target_alias: str,
+    *,
+    apply: bool = False,
+) -> dict[str, Any]:
+    """Preview diff between lab variant and deployed project copy; if apply=True, backport into custom/."""
+    meta = _load_meta_or_raise(ws, skill_id)
+    targets = _load_targets(ws)
+    if target_alias not in targets:
+        raise SkillLabError(f"Unknown target alias: `{target_alias}`.")
+
+    # Locate target copy
+    target_dir: Path | None = None
+    for raw_p in targets[target_alias].get("paths", []):
+        cand = Path(raw_p).expanduser().resolve() / skill_id
+        if cand.exists():
+            target_dir = cand
+            break
+    if target_dir is None:
+        raise SkillLabError(f"Deployed copy of `{skill_id}` not found under target `{target_alias}`.")
+
+    current_variant = meta.get("active_variant", "upstream")
+    lab_dir = ws.skill_variant_dir(skill_id, current_variant)
+    diff_info = _diff_two_dirs(lab_dir, target_dir, f"lab/{current_variant}", f"target/{target_alias}")
+
+    if not apply:
+        return {
+            "skill_id": skill_id,
+            "target_alias": target_alias,
+            "target_path": str(target_dir),
+            "applied": False,
+            "diff": diff_info,
+        }
+
+    # Ensure custom/ + base/ exist before copying back
+    if not ws.skill_variant_dir(skill_id, "custom").exists():
+        customize_skill(ws, skill_id)
+        meta = _load_meta_or_raise(ws, skill_id)
+
+    custom_dir = ws.skill_variant_dir(skill_id, "custom")
+    copy_directory(target_dir, custom_dir)
+    insp = inspect_variant_dir(ws, custom_dir)
+
+    meta["has_custom"] = True
+    meta["active_variant"] = "custom"
+    if meta.get("status") not in ("adopted", "customized"):
+        meta["status"] = "customized"
+    meta["fingerprints"]["custom_hash"] = insp["dir_hash"]
+    meta["metrics"]["custom"] = insp["metrics"]
+    meta["environment"]["custom"] = insp["environment"]
+    meta["security"]["custom"] = insp["security"]
+    _save_meta(ws, skill_id, meta)
+
+    # Refresh deployment record hash so target is now synced with custom/
+    deployments = _load_deployments(ws)
+    for d in deployments:
+        if d.get("skill_id") == skill_id and d.get("target_alias") == target_alias:
+            d["variant"] = "custom"
+            d["source_hash"] = insp["dir_hash"]
+            d["deployed_hash"] = hash_directory(target_dir)
+    _save_deployments(ws, deployments)
+    rebuild_index(ws)
+
+    return {
+        "skill_id": skill_id,
+        "target_alias": target_alias,
+        "target_path": str(target_dir),
+        "applied": True,
+        "custom_hash": insp["dir_hash"],
+        "risk_level": insp["security"]["risk_level"],
+        "diff": diff_info,
+    }

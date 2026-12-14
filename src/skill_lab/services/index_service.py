@@ -1,0 +1,216 @@
+"""Index aggregation (index/catalog.json), CATALOG.md rendering, and offline HTML dashboard."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from ..fs_utils import atomic_write_json, atomic_write_text, read_json
+from ..models import now_iso
+from ..paths import WorkspacePaths
+from ..templates import default_categories_config, render_dashboard_html
+
+
+def load_all_metas(ws: WorkspacePaths) -> list[dict[str, Any]]:
+    if not ws.library_dir.exists():
+        return []
+    metas: list[dict[str, Any]] = []
+    for child in sorted(ws.library_dir.iterdir(), key=lambda p: p.name.lower()):
+        if not child.is_dir():
+            continue
+        meta_file = child / "meta.json"
+        if not meta_file.is_file():
+            continue
+        meta = read_json(meta_file)
+        if isinstance(meta, dict) and meta.get("id"):
+            metas.append(meta)
+    return metas
+
+
+def load_comparisons(ws: WorkspacePaths) -> list[dict[str, Any]]:
+    if not ws.comparisons_dir.exists():
+        return []
+    items: list[dict[str, Any]] = []
+    for fpath in sorted(ws.comparisons_dir.glob("*.md"), key=lambda p: p.name.lower()):
+        title = fpath.stem
+        try:
+            first_line = fpath.read_text(encoding="utf-8", errors="replace").splitlines()[0]
+            if first_line.startswith("#"):
+                title = first_line.lstrip("#").strip()
+        except (OSError, IndexError):
+            pass
+        items.append(
+            {
+                "slug": fpath.stem,
+                "title": title,
+                "file": f"comparisons/{fpath.name}",
+            }
+        )
+    return items
+
+
+def _active_variant_summary(meta: dict[str, Any]) -> dict[str, Any]:
+    variant = meta.get("active_variant", "upstream")
+    metrics_map = meta.get("metrics") or {}
+    m = metrics_map.get(variant) or metrics_map.get("upstream") or metrics_map.get("custom") or {}
+    sec_map = meta.get("security") or {}
+    s = sec_map.get(variant) or sec_map.get("upstream") or sec_map.get("custom") or {}
+    env_map = meta.get("environment") or {}
+    e = env_map.get(variant) or env_map.get("upstream") or env_map.get("custom") or {}
+    rating = meta.get("rating") or {}
+    curation = meta.get("curation") or {}
+    source = meta.get("source") or {}
+
+    return {
+        "id": meta["id"],
+        "name": meta.get("name", meta["id"]),
+        "summary": meta.get("summary", ""),
+        "description": meta.get("description", ""),
+        "category": meta.get("category", "other/uncategorized"),
+        "tags": meta.get("tags", []),
+        "status": meta.get("status", "inbox"),
+        "eval_level": meta.get("eval_level", "L0"),
+        "pruned": bool(meta.get("pruned", False)),
+        "active_variant": variant,
+        "has_custom": bool(meta.get("has_custom", False)),
+        "upstream_updated": bool(meta.get("upstream_updated", False)),
+        "overall_rating": rating.get("overall"),
+        "rating": rating,
+        "applicability": meta.get("applicability") or {},
+        "caveats": meta.get("caveats") or [],
+        "superseded_by": curation.get("superseded_by"),
+        "supersedes": curation.get("supersedes") or [],
+        "compared_in": curation.get("compared_in") or [],
+        "rejection_reason": curation.get("rejection_reason", ""),
+        "risk_level": s.get("risk_level", "low"),
+        "risk_reviewed": bool(sec_map.get("reviewed", False)),
+        "metadata_tokens": int(m.get("metadata_tokens", 0) or 0),
+        "skill_md_tokens": int(m.get("skill_md_tokens", 0) or 0),
+        "total_bundle_tokens": int(m.get("total_bundle_tokens", 0) or 0),
+        "os_compat": e.get("os_compat", "cross_platform"),
+        "license": source.get("license", "Unknown"),
+        "source_type": source.get("type", "local"),
+    }
+
+
+def _render_catalog_md(ws: WorkspacePaths, catalog: dict[str, Any]) -> str:
+    skills = catalog["skills"]
+    comparisons = catalog["comparisons"]
+    active_state = read_json(ws.active_json, {"active": {}}) or {"active": {}}
+    active_ids = set((active_state.get("active") or {}).keys())
+
+    cat_cfg = read_json(ws.categories_config, default_categories_config()) or default_categories_config()
+    group_labels = {g["id"]: g["label"] for g in cat_cfg.get("groups", [])}
+
+    adopted_cnt = sum(1 for s in skills if s["status"] in ("adopted", "customized"))
+    inbox_cnt = sum(1 for s in skills if s["status"] == "inbox")
+    high_risk = [s for s in skills if s["risk_level"] == "high" and not s["risk_reviewed"]]
+    upd_list = [s for s in skills if s["upstream_updated"]]
+
+    lines = [
+        f"# Skill Lab 总览仪表盘（{ws.root.name}）",
+        "",
+        f"> 自动生成于 {catalog['generated_at']} · 运行 `skill-lab reindex` 刷新 · 运行 `skill-lab dashboard` 生成离线交互 HTML 看板",
+        "",
+        "## 统计总览",
+        "",
+        "| 总计 Skill | 已采纳 / 自改 | 待调研 (inbox) | 当前试用激活 | 高危待核验 | 上游待合并 | 横评报告 |",
+        "| :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        f"| **{len(skills)}** | **{adopted_cnt}** | **{inbox_cnt}** | **{len(active_ids)}** | **{len(high_risk)}** | **{len(upd_list)}** | **{len(comparisons)}** |",
+        "",
+    ]
+
+    if high_risk or upd_list:
+        lines.append("## 待处理提醒")
+        lines.append("")
+        for s in high_risk:
+            lines.append(f"- ⚠️ **高危未核验**：`{s['id']}`（运行 `skill-lab audit {s['id']}` 查看人话风险解读）")
+        for s in upd_list:
+            lines.append(f"- 🔄 **上游有更新待合并**：`{s['id']}`（运行 `skill-lab diff {s['id']} --mode 3way` 查看三方差异）")
+        lines.append("")
+
+    # Group by level-1 category group
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for s in skills:
+        cat = s.get("category", "other/uncategorized")
+        grp = cat.split("/", 1)[0] if "/" in cat else "other"
+        grouped.setdefault(grp, []).append(s)
+
+    if not skills:
+        lines.extend(
+            [
+                "## 技能库",
+                "",
+                "当前冷库为空。快速开始：",
+                "- 导入单个或合集仓库：`skill-lab import-url <github-url>` 或 `skill-lab import-git <repo> --scan`",
+                "- 收编电脑已有 Skill：`skill-lab ingest --from global-agents`",
+                "",
+            ]
+        )
+    else:
+        ordered_groups = [g["id"] for g in cat_cfg.get("groups", [])]
+        for grp in grouped:
+            if grp not in ordered_groups:
+                ordered_groups.append(grp)
+        for grp in ordered_groups:
+            items = grouped.get(grp)
+            if not items:
+                continue
+            label = group_labels.get(grp, grp)
+            lines.append(f"## {label} (`{grp}/*`)")
+            lines.append("")
+            lines.append("| Skill ID | 子分类 | 状态 | 证据 | 评分 | 变体 | 风险 | 常驻 Token | 简介 / 替代说明 |")
+            lines.append("| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |")
+            for s in sorted(items, key=lambda x: (x["category"], x["id"])):
+                score = str(s["overall_rating"]) if s["overall_rating"] is not None else "-"
+                active_mark = " 🟢" if s["id"] in active_ids else ""
+                note = s["summary"] or (s["description"][:60] + ("..." if len(s["description"]) > 60 else ""))
+                if s["superseded_by"]:
+                    note = f"↳ 已被 `{s['superseded_by']}` 替代；{note}"
+                note = note.replace("|", "\\|").replace("\n", " ")
+                lines.append(
+                    f"| `{s['id']}`{active_mark} | `{s['category']}` | `{s['status']}` | `{s['eval_level']}` | {score} | `{s['active_variant']}` | `{s['risk_level']}` | ~{s['metadata_tokens']} | {note} |"
+                )
+            lines.append("")
+
+    if comparisons:
+        lines.append("## 同类横向对比与择优专栏（`comparisons/`）")
+        lines.append("")
+        for c in comparisons:
+            lines.append(f"- [`{c['slug']}`](./{c['file']}) — {c['title']}")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def rebuild_index(ws: WorkspacePaths, *, generate_dashboard: bool = False) -> dict[str, Any]:
+    metas = load_all_metas(ws)
+    comparisons = load_comparisons(ws)
+    skills = [_active_variant_summary(m) for m in metas]
+
+    catalog = {
+        "schema_version": 1,
+        "workspace_name": ws.root.name,
+        "generated_at": now_iso(),
+        "skill_count": len(skills),
+        "comparison_count": len(comparisons),
+        "skills": skills,
+        "comparisons": comparisons,
+    }
+    atomic_write_json(ws.catalog_json, catalog)
+    atomic_write_text(ws.catalog_md, _render_catalog_md(ws, catalog))
+
+    result: dict[str, Any] = {
+        "catalog_json": str(ws.catalog_json),
+        "catalog_md": str(ws.catalog_md),
+        "skill_count": len(skills),
+        "comparison_count": len(comparisons),
+    }
+    if generate_dashboard:
+        atomic_write_text(ws.dashboard_html, render_dashboard_html(catalog))
+        result["dashboard_html"] = str(ws.dashboard_html)
+    return result
+
+
+def generate_dashboard(ws: WorkspacePaths) -> dict[str, Any]:
+    return rebuild_index(ws, generate_dashboard=True)

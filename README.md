@@ -1,0 +1,95 @@
+# `skill-lab`
+
+**An open-source AI Agent Skill Research Lab, Security Auditor, Evaluator, 3-Way Customizer, and Private Artifact Registry — built for both developers and everyday work/life Agent users.**
+
+[简体中文文档 (README.zh-CN.md)](./README.zh-CN.md)
+
+---
+
+## Why `skill-lab`?
+
+Existing skill tools (`npx skills`, `runkids/skillshare`, `jiweiyeah/Skills-Manager`) excel at **installing and syncing** skills once you already trust them.
+
+`skill-lab` fills the missing **R&D & Curation Layer** before deployment:
+
+| Capability | `npx skills` | `skillshare` / `Skills-Manager` | **`skill-lab`** |
+| :--- | :---: | :---: | :---: |
+| Cold-storage vault (collect 100+ skills without bloating Agent context) | - | Partial | **Yes** |
+| Layered security audit + plain-language explanations + activate/deploy gate | - | `skillshare` | **Yes (+ custom rules)** |
+| Fast Triage funnel + 4D scoring (Safety / Quality / Reliability / Cost) | - | - | **Yes (`L0`–`L3` confidence)** |
+| Multi-skill head-to-head comparison & `supersede` lineage | - | - | **Yes** |
+| True offline 3-way diff (`base` / `upstream` / `custom`) | - | - | **Yes** |
+| Scenario recommender (private vault first + anti-pitfall + web gap-fill) | - | - | **Yes (`catalog-brief` + CLI)** |
+| Stealth project deploy via `.git/info/exclude` (`--local-only`) + `pull-back` | - | - | **Yes** |
+| Copyright-safe community sharing (`Skill Pack` + `ATTRIBUTIONS.md`) | - | - | **Yes** |
+| Broad 30–45 IDE syncing | Yes | **Best** | **Bridge via `export-curated`** |
+
+---
+
+## 60-Second Quickstart
+
+**Zero third-party Python dependencies** (Python 3.11+, works on Windows, macOS, and Linux):
+
+```bash
+git clone <your-repo-url> skill-lab
+cd skill-lab
+pip install --no-build-isolation -e .
+
+# 1. Initialize your personal skill vault anywhere (keeps this engine repo 100% clean!)
+skill-lab init
+
+# Or try a 10-second zero-risk demo workspace first:
+skill-lab demo ./demo-vault
+```
+
+`skill-lab init` interactively lets you pick your vault folder (e.g. `~/my-skill-lab` or `D:\my-skill-vault`), auto-detects installed AI Agent directories (Antigravity, Claude Code, Cursor, Codex, `.agents`), installs 5 built-in `lab-*` management meta-skills, and saves your default workspace pointer to `~/.skill-lab/config.json`.
+
+---
+
+## Zero-CLI Chat Mode (For Everyday Work & Life Users)
+
+Open your initialized vault in **Antigravity, Claude Code, Cursor, or Codex** and just talk naturally — the 5 built-in `lab-*` meta-skills drive `skill-lab` automatically:
+
+- **Collect & Inspect**: *"Import this GitHub skill URL, check if it's safe, and tell me what it actually does."*
+- **Compare & Pick the Best**: *"Compare these 3 writing/React skills and tell me which one to keep or merge."*
+- **Customize Safely**: *"Fork this skill into `custom/`, adapt it for Windows and Chinese output, and show me the diff."*
+- **Scenario Recommendation**: *"I'm planning a Japan trip / building a FastAPI + React dashboard — recommend the best skill set from my vault and check for conflicts."*
+- **Deploy Cleanly**: *"Install my curated profile into Project X without polluting its Git status."*
+
+---
+
+## Core Workflow & CLI Cheat Sheet
+
+All commands support `--workspace <dir>` and `--json`. Exit codes: `0` OK, `1` Error, `2` Security Gate Blocked, `3` Duplicate Content.
+
+- **Workspace & Demo**: `init`, `workspace show|use`, `demo`
+- **Collect & Maintain**: `wish add|list|remove|import-all`, `import-local`, `import-git [--scan|--skill|--all]`, `import-url`, `import-npx`, `ingest [--from]`, `new`, `check-updates`, `update`, `prune-rejected`, `doctor [--fix]`
+- **Audit & Dashboard**: `audit`, `risk-review`, `collisions`, `budget`, `reindex`, `dashboard` (generates offline `index/dashboard.html`)
+- **Compare & Recommend**: `compare [--save]`, `comparisons`, `supersede`, `catalog-brief`, `recommend`
+- **Trial Isolation**: `activate`, `deactivate`, `active`
+- **3-Way Customization**: `customize`, `diff [--mode 3way]`, `mark-merged`, `reset-custom`
+- **Profiles & Sharing**: `profile list|check`, `export-curated` (with `ATTRIBUTIONS.md`), `pack export|import`
+- **Deploy & Backport**: `target init|add|list`, `deploy [--local-only] [--trial]`, `deploy-profile`, `undeploy`, `deploy-status`, `sync`, `pull-back`
+
+---
+
+## Taxonomy (4 Groups · 18 Subcategories)
+
+Explicit path-based categories (`group/subcategory`) support prefix filtering (`--category life`, `categories: ["work/*"]`) while keeping disk paths flat (`library/<id>/`):
+
+- **`life/*`**: `daily-planning`, `finance-shopping`, `health-wellness`, `learning-growth`
+- **`work/*`**: `writing-docs`, `research-info`, `data-spreadsheets`, `design-media`, `communication-ops`, `productivity-workflow`
+- **`engineering/*`**: `frontend-ui`, `backend-api`, `testing-qa`, `devops-cloud`, `code-quality`, `data-ai-dev`
+- **`agent/*`**: `skill-prompt`, `mcp-automation`
+- **`other/uncategorized`**
+
+---
+
+## Roadmap
+
+- **Phase 1 (Current)**: Zero-dependency Python core library + CLI + 5 built-in Agent meta-skills + offline HTML dashboard + 3-OS CI.
+- **Phase 2 (Planned)**: FastAPI + React/Vite/TypeScript full-featured local Web Workbench (Monaco editor, interactive 3-way diff viewer, Compare Arena, Scenario Recommender UI) directly wrapping `src/skill_lab/services/*`.
+
+## License
+
+MIT — see [LICENSE](./LICENSE).
