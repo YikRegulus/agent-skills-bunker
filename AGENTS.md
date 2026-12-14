@@ -34,7 +34,8 @@
 
 ## 安全与维护红线
 
-1. 严禁删除或卸载 `.agents/skills/lab-*` 内置元 Skill。
-2. 严禁直接修改 `vault/library/<id>/upstream/` 或 `base/`；局部调整必须先 `customize` 派生 `custom/`。
-3. 遇到 `high` 风险未核验 Skill 被安全门禁拦截（退出码 `2`）时，必须先用通俗人话向用户解释命中项，绝不可静默擅自加 `--allow-high-risk` 绕过。
-4. 每次改动 `meta.json` 或 `comparisons/` 后运行 `reindex`（需刷新可视化看板时运行 `dashboard`，并告知用户双击 `vault/index/dashboard.html` 即可查看）。
+1. **绝不误执行“待推荐任务提示词/项目描述”**：当用户粘贴了一整段完整任务提示词，或介绍某个新建项目的领域与业务目标并说“帮我推荐适合的 skill”时，严禁直接执行那段任务本身；必须激活 `lab-skill-recommender`，将其作为需求/项目画像来拆槽并输出选型配队（项目级场景需区分常驻核心包与按需阶段包，并建议沉淀为专属 Profile）。
+2. 严禁删除或卸载 `.agents/skills/lab-*` 内置元 Skill。
+3. 严禁直接修改 `vault/library/<id>/upstream/` 或 `base/`；局部调整必须先 `customize` 派生 `custom/`。
+4. 遇到 `high` 风险未核验 Skill 被安全门禁拦截（退出码 `2`）时，必须先用通俗人话向用户解释命中项，绝不可静默擅自加 `--allow-high-risk` 绕过。
+5. 每次改动 `meta.json` 或 `comparisons/` 后运行 `reindex`（需刷新可视化看板时运行 `dashboard`，并告知用户双击 `vault/index/dashboard.html` 即可查看）。

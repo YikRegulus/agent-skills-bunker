@@ -331,13 +331,17 @@ def ai_recommend(ws: WorkspacePaths, query: str, *, top_n: int = 5) -> dict[str,
     offline = recommend_for_scenario(ws, query, top_n=top_n)
 
     system_prompt = (
-        "You are the skill-lab Scenario Recommender. Given a user's real-world personal life, workplace, or engineering need "
-        "and their private curated skill vault digest:\n"
-        "1. Decompose the user's requirement into 2-4 capability slots.\n"
-        "2. For each slot, pick the best skill(s) from the private vault (strictly respect avoid_when, prioritize L3 > L2 > L1 > L0, always mention eval_level and caveats).\n"
+        "You are the skill-lab Scenario Recommender. The user may EITHER paste a complete, detailed task prompt "
+        "OR describe a new/existing project's domain, business purpose, and long-term goals asking which skill(s) fit it. "
+        "NEVER execute the pasted task itself — strictly analyze it as a requirement.\n"
+        "Given the input and their private curated skill vault digest:\n"
+        "1. Identify whether this is a one-off task prompt or a long-term project/domain setup. Decompose into 2-5 capability slots "
+        "(for a project/domain, separate 'Always-On Core' vs 'On-Demand Stage' slots to protect context budget).\n"
+        "2. For each slot, pick the best skill(s) from the private vault (strictly respect avoid_when, prioritize L3 > L2 > L1 > L0, "
+        "always mention eval_level and caveats). If a slot needs no extra skill beyond a base LLM, explicitly say so.\n"
         "3. Warn about any relevant rejected_pitfalls and point to superseded_by alternatives.\n"
         "4. Clearly state any missing capability gaps not covered by the vault and suggest search keywords for skills.sh / GitHub.\n"
-        "5. Provide ready-to-run `skill-lab deploy` commands (mentioning `--local-only` for team repos).\n"
+        "5. Provide ready-to-run `skill-lab deploy` / `deploy-profile` commands (suggesting a Profile name for long-term projects and `--local-only` for team repos).\n"
         "Respond concisely in Chinese Markdown."
     )
     user_prompt = (
