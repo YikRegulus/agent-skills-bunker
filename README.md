@@ -18,9 +18,10 @@
 No Git, no `pip install`, no API key, and no manual setup required:
 
 1. Click **`Code → Download ZIP`** on GitHub and unzip into any folder (e.g. `D:\AgentSkillsBunker`).
-2. Open that folder directly in **Antigravity, Claude Code, Cursor, or Codex**.
+2. Open the **inner project folder that directly contains `AGENTS.md` and `skill_bunker.py`** in **Antigravity, Claude Code, Cursor, or Codex**.
+   > **Important (Avoid Double-Nested Folder!)**: Unzipping GitHub's ZIP often creates an extra `agent-skills-bunker-main/` subfolder. Always open the folder where `AGENTS.md` sits right at the root — NOT an outer wrapper folder, otherwise your Agent won't auto-load the 6 `bunker-*` meta-skills! *(3-second check: ask your Agent "Can you see `bunker-bootstrap`?" — if yes, you opened the right folder!)*
 3. **Just start talking** — paste a GitHub skill URL, paste a prompt you found online, or say:
-   > *"Help me organize the skills on my computer"* / *"Recommend the best skills for this task: ..."*
+   > *"Help me organize the skills on my computer"* / *"Scan my project at `D:\projects\my-app` and recommend the best skills for it"*
 
 What happens automatically behind the scenes:
 - The built-in `AGENTS.md`, `CLAUDE.md`, zero-install launcher `skill_bunker.py`, and **6 `bunker-*` management meta-skills** detect Python 3.11+ (offering 1-click install if missing), silently initialize an isolated `./vault/` in `< 1s`, and fetch GitHub repos via a pure-Python ZIP/REST fallback (zero Git needed).
@@ -74,6 +75,21 @@ skill-bunker demo ./demo-vault
 
 ---
 
+## Daily Multi-Project Workflow (Clean Dual-Window Pattern)
+
+Keep `agent-skills-bunker` as your standalone **Control Desk window** — zero global config hacks, zero pollution of business repos:
+
+1. **In the Bunker Window (Discover, Audit, Recommend & Deploy)**:
+   - Paste any GitHub URL / ZIP / prompt to inspect safely in cold storage.
+   - Give your target project path (`"Scan D:\projects\my-app and recommend a skill stack"` → runs read-only `scan-project` + vault ranking).
+   - Register the project root (`target add-project my-app D:\projects\my-app`) and deploy (`--local-only` for stealth team Git repos).
+2. **In Your Business Project Window (Just Work)**:
+   - Open a **new chat session** inside `my-app` so your Agent refreshes its skill list, and start working immediately.
+3. **Back in the Bunker Window (Continuous Refinement)**:
+   - Tweaked a skill while working in `my-app`? Run `pull-back` in the Bunker window to backport improvements into `custom/` and share them across future projects.
+
+---
+
 ## Just Talk to Your Agent (Everyday Examples)
 
 - **Collect & Inspect**: *"Import this GitHub skill URL (or pasted prompt), check if it's safe, and explain what it does in plain language."*
@@ -109,7 +125,7 @@ If not installed via `pip`, replace `skill-bunker` with `python skill_bunker.py`
 - **Trial Isolation**: `activate`, `deactivate`, `active`
 - **3-Way Customization**: `customize`, `diff [--mode 3way]`, `mark-merged`, `reset-custom <id> [--confirm <id>]`
 - **Profiles & Sharing**: `profile list|check|create|edit|delete`, `export-curated` (with `ATTRIBUTIONS.md`), `pack export|import`
-- **Deploy, Audit & Backport**: `target init|add|list` (incl. `global-all`), `deploy [--local-only] [--trial]`, `deploy-profile`, `undeploy`, `installed` (managed + unmanaged disk scan), `deploy-status`, `sync`, `pull-back [--path] [--sync-siblings]`
+- **Deploy, Audit & Backport**: `scan-project <project_dir>`, `target init|add|add-project|list` (incl. `global-all`), `deploy [--local-only] [--trial]`, `deploy-profile`, `undeploy`, `installed` (managed + unmanaged disk scan), `deploy-status`, `sync`, `pull-back [--path] [--sync-siblings]`
 - **Standalone LLM (Optional Mode 2)**: `llm config|show|test`, `ai analyze`, `ai triage`, `ai compare`, `ai recommend`
 
 </details>

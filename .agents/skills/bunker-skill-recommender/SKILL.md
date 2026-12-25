@@ -23,8 +23,8 @@ description: >-
 先判断属于以下哪类场景（可组合）：
 - **场景 A（单次具体任务 / 粘贴完整长提示词）**：从提示词中提取目标、交付物格式（Word/Excel/PDF/PPT/代码/图表）、技术栈、隐含阶段与约束，拆出 **2~4 个即时能力槽**。
 - **场景 B（新建项目 / 业务领域长期配装）**：
-  - 根据用户描述的项目定位、目标受众、核心业务/领域（如跨境电商运营、自媒体内容矩阵、个人理财知识库、SaaS 全栈研发等）——若用户提供了已有项目路径，可顺手只读查看其 `README.md` / `package.json` / `pyproject.toml` 快速识别技术栈与目录结构；
-  - 将项目拆解为 **「常驻核心层（高频必装，控制常驻 Token、严防冲突）」** 与 **「按需阶段层（仅特定环节启用）」** 两层能力槽。
+  - 若用户提供了已有项目文件夹路径，**第一时间只读运行 `skill-bunker scan-project <项目路径> --json`**（0.1 秒自动识别技术栈、Git 状态、README 摘要与该项目里已装的现存 Skill，绝不重复推荐且顺手发现可收编的野生 Skill）；
+  - 结合用户描述的项目定位、目标受众、核心业务/领域，将项目拆解为 **「常驻核心层（高频必装，控制常驻 Token、严防冲突）」** 与 **「按需阶段层（仅特定环节启用）」** 两层能力槽。
 
 ## 步骤 2：全库语义精排（Private Vault First & 跨语种双向检索）
 - 运行 `skill-bunker catalog-brief --json`（或 `python skill_bunker.py catalog-brief --json`）一次性通览私有库能力画像（当库超过 150 个时，先看 `category_counts` 或用 `--category <大类> --compact` 分片拉取）；
@@ -44,4 +44,4 @@ description: >-
 ## 步骤 4：整队联合体检与一键落地
 - 对最终推荐的小队做语义冲突复核 + `collisions` / `budget`（估算常驻总 Token 与缺失 CLI 依赖）；
 - **单次任务场景**：给出直接可执行的 `activate` 或 `deploy` 命令；
-- **项目/领域长期配装场景**：主动建议通过 `skill-bunker profile create proj-<name> --include ...` 将常驻核心包沉淀为项目专属 Profile，并给出 `target add` + `deploy-profile <profile> --to <project> [--local-only]` 一键整包落地命令，方便后续长期 `sync` 演进。
+- **项目/领域长期配装场景**：主动建议通过 `skill-bunker profile create proj-<name> --include ...` 将常驻核心包沉淀为项目专属 Profile，并给出 `target add-project <alias> <项目根目录>` + `deploy-profile <profile> --to <alias> [--local-only]` 一键整包落地命令，方便后续长期 `sync` 演进。

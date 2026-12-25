@@ -29,7 +29,9 @@ from agent_skills_bunker.services.deploy_service import (
     deploy_skill,
     list_installed,
     pull_back,
+    scan_project,
     target_add,
+    target_add_project,
     undeploy_skill,
 )
 from agent_skills_bunker.services.index_service import rebuild_index
@@ -482,6 +484,51 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         brief_work = export_catalog_brief(self.ws, category_prefix="work", compact=True)
         self.assertEqual(brief_work["skill_count"], 2)
         self.assertLess(brief_work["estimated_tokens"], brief_all["estimated_tokens"])
+
+    def test_scan_project_target_add_project_and_clickable_dashboard_badges(self) -> None:
+        # Build a realistic synthetic business project with Git, React + FastAPI, .claude dir, and 1 pre-existing wild skill
+        proj = self.tmp_dir / "my-saas-app"
+        (proj / ".git").mkdir(parents=True)
+        (proj / ".claude").mkdir(parents=True)
+        atomic_write_text(
+            proj / "package.json",
+            json.dumps({"dependencies": {"react": "^19.0.0", "next": "^15.0.0"}, "devDependencies": {"typescript": "^5.0.0"}}),
+        )
+        atomic_write_text(proj / "pyproject.toml", "[project]\ndependencies = ['fastapi', 'pytest']\n")
+        atomic_write_text(proj / "README.md", "# My SaaS App\nA cross-border analytics dashboard.\n")
+        wild = proj / ".agents" / "skills" / "preexisting-helper"
+        wild.mkdir(parents=True)
+        atomic_write_text(wild / "SKILL.md", "---\nname: preexisting-helper\ndescription: Already installed manually.\n---\n\nBody.\n")
+
+        # 1. Read-only scan_project detects stack, Git, IDE dirs, README, and existing skills
+        scanned = scan_project(proj)
+        self.assertTrue(scanned["is_git_repo"])
+        self.assertTrue(scanned["recommended_local_only"])
+        for expected in ("react", "nextjs", "typescript", "python", "fastapi", "pytest"):
+            self.assertIn(expected, scanned["tech_stack"])
+        self.assertEqual(scanned["existing_skill_count"], 1)
+        self.assertEqual(scanned["existing_skills"][0]["name"], "preexisting-helper")
+        self.assertIn("cross-border analytics", scanned["readme_excerpt"])
+        self.assertEqual(len(scanned["recommended_skill_paths"]), 2)  # .agents/skills + .claude/skills
+
+        # 2. Manual target_add on a project root warns user to use target add-project instead
+        warn_res = target_add(self.ws, "raw-root-test", [str(proj)], scope="project")
+        self.assertTrue(warn_res.get("warnings"))
+        self.assertIn("target add-project", warn_res["warnings"][0])
+
+        # 3. target_add_project auto-maps .agents/skills + .claude/skills and returns Git & ingest hints
+        reg = target_add_project(self.ws, "my-saas", proj)
+        self.assertEqual(len(reg["config"]["paths"]), 2)
+        self.assertTrue(any(p.endswith(os.path.join(".agents", "skills")) for p in reg["config"]["paths"]))
+        self.assertTrue(any(p.endswith(os.path.join(".claude", "skills")) for p in reg["config"]["paths"]))
+        self.assertEqual(len(reg["hints"]), 2)
+
+        # 4. Deploy a skill to my-saas and verify dashboard renders clickable filterByTarget badge
+        sid = self._add_local_skill("saas-helper", "Help with SaaS dashboards.")
+        deploy_skill(self.ws, sid, "my-saas", local_only=True)
+        dash_html = self.ws.dashboard_html.read_text(encoding="utf-8")
+        self.assertIn("filterByTarget(", dash_html)
+        self.assertIn("my-saas", dash_html)
 
 
 if __name__ == "__main__":

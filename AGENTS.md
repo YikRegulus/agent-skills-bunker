@@ -29,8 +29,8 @@
 - `bunker-intake-analyzer`：收录（URL / GitHub / 本地目录或 `.zip` / `npx` / 直接粘贴正文 `import-text` / 逆向 `ingest`）、批量 80/20 快筛（Fast Triage）、安全/依赖人话解读、深度拆解写 `analysis.md` + `eval_cases.json` + 中文大白话能力画像。
 - `bunker-trial-evaluator`：沙箱或真实项目无痕灰度实测（Baseline vs Skill 增量价值 + 4 维评分）+ 同类多 Skill 横评择优（`compare` / `supersede`）。
 - `bunker-skill-customizer`：派生 `base/`+`custom/` 局部微调、跨平台适配、精华融合、三方 Diff 合并（`mark-merged`）与业务项目 `pull-back` 回流。
-- `bunker-distributor`：Profile 组包体检、区分全局（含多工具汇总 `global-all`）与具体项目部署（支持 `--local-only` 无痕写 `.git/info/exclude`）、`installed` 反查已装清单、`undeploy`、`sync`、无密钥 `backup` 备份、`export-curated`（含 `ATTRIBUTIONS.md`）与零版权风险 `pack export/import`。
-- `bunker-skill-recommender`：面对生活/职场/研发真实需求（或粘贴的完整提示词/新项目领域），拆槽后调 `catalog-brief` 全库语义精排（参考 `pinned`/`pairs_with`/`conflicts_with`）、历史避坑提醒、外网缺口补全与整队联合体检。
+- `bunker-distributor`：Profile 组包体检、区分全局（含多工具汇总 `global-all`）与具体项目部署（优先用 `target add-project <别名> <项目根目录>` 防误装、支持 `--local-only` 无痕写 `.git/info/exclude`）、`installed` 反查已装清单、`undeploy`、`sync`、无密钥 `backup` 备份、`export-curated`（含 `ATTRIBUTIONS.md`）与零版权风险 `pack export/import`。
+- `bunker-skill-recommender`：面对生活/职场/研发真实需求（或粘贴的完整提示词/新项目领域），有项目路径先只读 `scan-project` 摸清技术栈与存量 Skill，拆槽后调 `catalog-brief` 全库语义精排（参考 `pinned`/`pairs_with`/`conflicts_with`）、历史避坑提醒、外网缺口补全与整队联合体检。
 
 ## 安全与维护红线
 

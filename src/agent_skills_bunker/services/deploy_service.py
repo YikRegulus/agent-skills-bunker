@@ -6,12 +6,14 @@ from pathlib import Path
 from typing import Any
 
 from ..analyzer import compute_variant_metrics
+from ..frontmatter import parse_skill_md
 from ..fs_utils import (
     add_git_exclude,
     assert_safe_child_dir,
     atomic_write_json,
     copy_directory,
     create_link_mount,
+    find_git_dir,
     hash_directory,
     is_link_mount,
     move_to_trash,
@@ -20,7 +22,7 @@ from ..fs_utils import (
     remove_git_exclude,
     safe_remove_child,
 )
-from ..models import SkillBunkerError, now_iso
+from ..models import SkillBunkerError, now_iso, slugify
 from ..paths import WorkspacePaths, is_protected_meta_skill
 from .activate_service import enforce_security_gate
 from .customize_service import _diff_two_dirs, customize_skill
@@ -81,6 +83,178 @@ def target_init(ws: WorkspacePaths) -> dict[str, Any]:
     return {"added": added, "total_targets": len(targets), "targets": targets}
 
 
+PROJECT_IDE_DIRS: tuple[tuple[str, str, str], ...] = (
+    ("agents", ".agents", ".agents/skills"),
+    ("claude", ".claude", ".claude/skills"),
+    ("cursor", ".cursor", ".cursor/skills"),
+    ("codex", ".codex", ".codex/skills"),
+)
+
+
+def scan_project(project_dir: str | Path) -> dict[str, Any]:
+    """Read-only inspection of any local project folder: tech stack, Git status, AI IDE dirs, and existing skills."""
+    root = Path(project_dir).expanduser().resolve()
+    if not root.exists() or not root.is_dir():
+        raise SkillBunkerError(f"Project directory does not exist: {root}")
+
+    is_git = find_git_dir(root) is not None
+    stack: set[str] = set()
+
+    # 1. package.json inspection
+    pkg_json = root / "package.json"
+    if pkg_json.is_file():
+        stack.add("node")
+        pkg_data = read_json(pkg_json, {}) or {}
+        if isinstance(pkg_data, dict):
+            all_deps = {}
+            for key in ("dependencies", "devDependencies", "peerDependencies"):
+                block = pkg_data.get(key)
+                if isinstance(block, dict):
+                    all_deps.update(block)
+            dep_names = {k.lower() for k in all_deps.keys()}
+            js_map = {
+                "react": "react",
+                "next": "nextjs",
+                "vue": "vue",
+                "nuxt": "nuxt",
+                "svelte": "svelte",
+                "typescript": "typescript",
+                "tailwindcss": "tailwindcss",
+                "vite": "vite",
+                "playwright": "playwright",
+                "@playwright/test": "playwright",
+                "vitest": "vitest",
+                "jest": "jest",
+                "express": "express",
+                "@nestjs/core": "nestjs",
+                "prisma": "prisma",
+                "electron": "electron",
+                "astro": "astro",
+            }
+            for dep, label in js_map.items():
+                if dep in dep_names:
+                    stack.add(label)
+
+    # 2. Python project manifests
+    py_text_parts: list[str] = []
+    for fname in ("pyproject.toml", "requirements.txt", "requirements-dev.txt", "Pipfile"):
+        fp = root / fname
+        if fp.is_file():
+            stack.add("python")
+            try:
+                py_text_parts.append(fp.read_text(encoding="utf-8", errors="replace")[:12000].lower())
+            except OSError:
+                pass
+    if py_text_parts:
+        py_hay = "\n".join(py_text_parts)
+        for kw in (
+            "fastapi", "django", "flask", "pytest", "pydantic", "sqlalchemy",
+            "pandas", "numpy", "torch", "langchain", "streamlit", "playwright",
+        ):
+            if kw in py_hay:
+                stack.add(kw)
+
+    # 3. Other common language / infra markers
+    marker_checks = (
+        ("tsconfig.json", "typescript"),
+        ("Cargo.toml", "rust"),
+        ("go.mod", "go"),
+        ("pom.xml", "java"),
+        ("build.gradle", "java"),
+        ("build.gradle.kts", "kotlin"),
+        ("Gemfile", "ruby"),
+        ("Dockerfile", "docker"),
+        ("docker-compose.yml", "docker"),
+        ("docker-compose.yaml", "docker"),
+        ("compose.yml", "docker"),
+        ("Chart.yaml", "kubernetes"),
+    )
+    for fname, label in marker_checks:
+        if (root / fname).exists():
+            stack.add(label)
+    if (root / ".github" / "workflows").is_dir():
+        stack.add("github-actions")
+    try:
+        if any(root.glob("*.tf")):
+            stack.add("terraform")
+    except OSError:
+        pass
+
+    # 4. Detect existing AI client directories & already-installed skills in the project
+    detected_ide_dirs: list[dict[str, Any]] = []
+    recommended_skill_paths: list[str] = []
+    existing_skills: list[dict[str, Any]] = []
+    seen_skill_keys: set[tuple[str, str]] = set()
+
+    for key, parent_rel, skills_rel in PROJECT_IDE_DIRS:
+        parent_dir = root / parent_rel
+        skills_dir = root / skills_rel
+        parent_exists = parent_dir.is_dir()
+        skills_exists = skills_dir.is_dir()
+        if key == "agents" or parent_exists or skills_exists:
+            recommended_skill_paths.append(str(skills_dir))
+        detected_ide_dirs.append(
+            {
+                "ide": key,
+                "parent_dir": str(parent_dir),
+                "skills_dir": str(skills_dir),
+                "parent_exists": parent_exists,
+                "skills_exists": skills_exists,
+            }
+        )
+        if skills_exists:
+            try:
+                children = sorted(skills_dir.iterdir(), key=lambda p: p.name.lower())
+            except OSError:
+                children = []
+            for child in children:
+                if not child.is_dir() or not (child / "SKILL.md").is_file():
+                    continue
+                if is_protected_meta_skill(child.name):
+                    continue
+                resolved_str = str(child.resolve())
+                if (child.name, resolved_str) in seen_skill_keys:
+                    continue
+                seen_skill_keys.add((child.name, resolved_str))
+                fm = parse_skill_md(child / "SKILL.md")
+                metrics = compute_variant_metrics(child)
+                existing_skills.append(
+                    {
+                        "name": child.name,
+                        "ide": key,
+                        "path": resolved_str,
+                        "metadata_tokens": int(metrics.get("metadata_tokens", 0) or 0),
+                        "description": (fm.description or "")[:140],
+                    }
+                )
+
+    # 5. Read short README excerpt for domain context
+    readme_excerpt = ""
+    for rname in ("README.zh-CN.md", "README.md", "readme.md"):
+        rp = root / rname
+        if rp.is_file():
+            try:
+                readme_excerpt = rp.read_text(encoding="utf-8", errors="replace").strip()[:800]
+            except OSError:
+                readme_excerpt = ""
+            if readme_excerpt:
+                break
+
+    return {
+        "project_root": str(root),
+        "project_name": root.name,
+        "suggested_alias": slugify(root.name) or "my-project",
+        "is_git_repo": is_git,
+        "recommended_local_only": is_git,
+        "tech_stack": sorted(stack),
+        "detected_ide_dirs": detected_ide_dirs,
+        "recommended_skill_paths": recommended_skill_paths,
+        "existing_skill_count": len(existing_skills),
+        "existing_skills": existing_skills,
+        "readme_excerpt": readme_excerpt,
+    }
+
+
 def target_add(
     ws: WorkspacePaths,
     alias: str,
@@ -95,6 +269,21 @@ def target_add(
         raise SkillBunkerError("At least one target directory path is required.")
     targets = _load_targets(ws)
     resolved_paths = [str(Path(p).expanduser().resolve()) if not p.startswith("~") else p for p in paths]
+
+    warnings: list[str] = []
+    if scope == "project":
+        for p in resolved_paths:
+            if p.startswith("~"):
+                continue
+            cand = Path(p)
+            if cand.name.lower() != "skills" and any(
+                (cand / marker).exists() for marker in (".git", "package.json", "pyproject.toml", "Cargo.toml", "go.mod")
+            ):
+                warnings.append(
+                    f"Path `{cand}` looks like a project root rather than a `skills/` subfolder. "
+                    f"Consider using `target add-project {alias} \"{cand}\"` so skills deploy cleanly into `.agents/skills/`."
+                )
+
     targets[alias] = {
         "scope": scope,
         "mode": norm_mode,
@@ -102,7 +291,61 @@ def target_add(
         "description": description,
     }
     _save_targets(ws, targets)
-    return {"alias": alias, "config": targets[alias]}
+    res: dict[str, Any] = {"alias": alias, "config": targets[alias]}
+    if warnings:
+        res["warnings"] = warnings
+    return res
+
+
+def target_add_project(
+    ws: WorkspacePaths,
+    alias: str,
+    project_dir: str | Path,
+    *,
+    ides: list[str] | None = None,
+    mode: str = "copy",
+    description: str = "",
+) -> dict[str, Any]:
+    """Smartly register a project root folder as a deployment target (auto-appends .agents/skills + detected IDE dirs)."""
+    info = scan_project(project_dir)
+    root = Path(info["project_root"])
+    ide_map = {key: skills_rel for key, _parent_rel, skills_rel in PROJECT_IDE_DIRS}
+
+    if ides and not (len(ides) == 1 and ides[0].strip().lower() == "auto"):
+        selected_paths: list[str] = []
+        for raw in ides:
+            k = raw.strip().lower()
+            if k not in ide_map:
+                raise SkillBunkerError(f"Unsupported IDE key `{raw}`. Allowed: auto, {', '.join(ide_map.keys())}")
+            p = str((root / ide_map[k]).resolve())
+            if p not in selected_paths:
+                selected_paths.append(p)
+    else:
+        selected_paths = list(info["recommended_skill_paths"])
+
+    desc = description.strip() or f"Project target for {info['project_name']}"
+    saved = target_add(ws, alias, selected_paths, mode=mode, scope="project", description=desc)
+
+    hints: list[str] = []
+    if info["is_git_repo"]:
+        hints.append(
+            f"检测到 `{info['project_name']}` 是 Git 仓库，部署个人 Skill 建议加 `--local-only`（写入 `.git/info/exclude`，绝不污染团队 Git）。"
+        )
+    if info["existing_skill_count"] > 0:
+        hints.append(
+            f"检测到该项目里已有 {info['existing_skill_count']} 个现存 Skill，可运行 `python skill_bunker.py ingest --from {alias}` 逆向收编进冷库做安全体检并自动登记已装状态。"
+        )
+
+    return {
+        "alias": saved["alias"],
+        "config": saved["config"],
+        "project_root": info["project_root"],
+        "is_git_repo": info["is_git_repo"],
+        "tech_stack": info["tech_stack"],
+        "existing_skill_count": info["existing_skill_count"],
+        "existing_skills": info["existing_skills"],
+        "hints": hints,
+    }
 
 
 def target_list(ws: WorkspacePaths) -> list[dict[str, Any]]:

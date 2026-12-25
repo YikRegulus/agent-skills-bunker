@@ -15,7 +15,8 @@ description: >-
 
 1. 运行 `skill-bunker target list --json` 确认可用全局或项目目标（支持单目标多 IDE 路径组，含自动聚合本机所有已装工具的 `global-all`）。
 2. 当用户说“**装到全局**”时：先向用户展示本机探测到的 AI 工具列表（如 Antigravity / `.agents` / Claude Code / Cursor），确认是装到 `global-all`（全部工具同步生效）还是仅装指定工具！安装完成后提醒用户：**如当前会话未自动识别新 Skill，新开一个对话即可生效**。
-3. 当用户说“**装到某个具体项目**”时：先问清目标项目文件夹路径，并询问是否需要 `--local-only`（写入 `.git/info/exclude` 无痕模式，绝不污染团队 Git）；安装完成后提醒用户**去打开那个项目文件夹使用**。
+3. 当用户说“**装到某个具体项目**”时：先问清目标项目**根目录路径**，优先用 **`skill-bunker target add-project <别名> <项目根目录>`** 自动映射 `.agents/skills` 与已有 IDE 子目录（不要手拼路径防误装到项目根目录！），若该项目是 Git 仓库主动询问是否加 `--local-only`（写入 `.git/info/exclude` 无痕模式，绝不污染团队 Git）；安装完成后提醒用户**去打开那个项目文件夹并新开对话即可生效**。
+   - 若项目里原本就裸装过野生 Skill，注册目标后可直接运行 `skill-bunker ingest --from <别名>` 一键逆向收编进冷库体检并自动登记已装状态！
 4. 分发组合前先跑 `skill-bunker profile check <name> --json`（或对指定列表跑 `collisions` + `budget`），核查高危、常驻 Token、双通道触发冲突与缺失依赖；若同一子分类下同时混有中文与英文 Skill，请额外做一次语义撞车复核。
 5. 需要新建或调整项目专属 Profile 时，直接调用 `skill-bunker profile create / edit`（避免手改 JSON）；严禁未经用户针对具体名称二次确认执行 `profile delete`、`undeploy --force`、`delete` 或 `trash empty`。
 

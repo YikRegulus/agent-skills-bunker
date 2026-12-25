@@ -22,8 +22,9 @@
 ### 方式 A：零门槛开箱（强烈推荐非程序岗 — 不用装 Git、不用 `pip install`、甚至不用手动敲命令！）
 
 1. **在 GitHub 页面点击绿色 `Code` → `Download ZIP`**，把压缩包下载到电脑上；
-2. **选择一个文件夹解压**，例如 `D:\我的AI技能库`（解压后里面会看到 `skill_bunker.py`、`AGENTS.md`、`src/` 等文件）；
-3. **直接用你的 Agent 客户端（Antigravity / Claude Code / Cursor / Codex）打开这个解压后的文件夹**；
+2. **选择一个文件夹解压**，例如 `D:\AgentSkills调度台`（解压后找到**直接包含 `skill_bunker.py`、`AGENTS.md`、`src/` 的那一层文件夹**）；
+3. **直接用你的 Agent 客户端（Antigravity / Claude Code / Cursor / Codex）打开那一层文件夹**；
+   > **⚠️ 解压防套娃提醒**：如果右键解压后多套了一层 `agent-skills-bunker-main\` 子目录，**务必打开里面的 `agent-skills-bunker-main` 这一层**，不要打开外层空壳目录，否则宿主 Agent 不会自动加载 `AGENTS.md` 和 6 个 `bunker-*` 元 Skill！（打开后可以随口问一句“你能看到 `bunker-bootstrap` 吗？”3 秒确认生效。）
 4. **直接开口说话，想干嘛就说啥**——甚至不用专门说“帮我初始化”：
    - 你可以直接说：**“帮我初始化这个项目”**（Agent 会引导你确认放在 `./vault/` 或自选文件夹，并询问要不要把电脑里已有 Skill 收编进来）；
    - **或者直接说你的真实需求**，比如：**“帮我整理一下我电脑里以前装的 skill”** 或 **“帮我看看这个链接里的 skill 干嘛的、安不安全：`https://github.com/...`”**！
@@ -260,8 +261,12 @@ skill-bunker mark-merged <id>               # 上游更新合并完成后推进�
 # 查看自动探测到的全局目标（含一键覆盖本机所有工具的 global-all，以及各客户端独立别名）
 skill-bunker target list
 
-# 注册一个具体业务项目（支持同时挂多个 IDE 目录组！）
-skill-bunker target add my-work-app D:\projects\work-app\.agents\skills D:\projects\work-app\.claude\skills
+# 0.1 秒只读扫描任意业务项目的技术栈、Git 状态与存量野生 Skill
+skill-bunker scan-project D:\projects\work-app
+
+# 智能注册项目根目录（自动识别 .agents/skills 及已有 .claude/.cursor 子目录，无需手拼路径！）
+skill-bunker target add-project my-work-app D:\projects\work-app
+# （若需要完全自定义多目录，也可手动用 target add my-work-app <dir1> <dir2>）
 
 # 分发到本机全部 AI 工具全局目录（或指定 global-agents / global-claude 等）
 skill-bunker deploy weekly-report-pro --to global-all

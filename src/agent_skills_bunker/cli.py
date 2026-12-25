@@ -31,8 +31,10 @@ from .services.deploy_service import (
     deploy_skill,
     list_installed,
     pull_back,
+    scan_project,
     sync_deployments,
     target_add,
+    target_add_project,
     target_init,
     target_list,
     undeploy_skill,
@@ -416,6 +418,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pki.add_argument("pack_file")
     p_pki.add_argument("--force", action="store_true")
 
+    # scan-project (read-only tech stack & existing skill inspection for Mode 1 cross-project workflows)
+    p_sp = sub.add_parser("scan-project", parents=[common], help="Read-only scan of a project folder's tech stack, Git status, and existing skills")
+    p_sp.add_argument("project_dir", help="Path to the target project's root directory")
+
     # target / deploy / deploy-profile / undeploy / deploy-status / sync / pull-back
     p_tgt = sub.add_parser("target", parents=[common], help="Manage deployment targets (global & project path groups)")
     tgt_sub = p_tgt.add_subparsers(dest="tgt_cmd", required=True)
@@ -426,6 +432,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ta.add_argument("--mode", choices=("copy", "link", "junction", "symlink"), default="copy")
     p_ta.add_argument("--scope", choices=("project", "global"), default="project")
     p_ta.add_argument("--description", default="")
+    p_tap = tgt_sub.add_parser("add-project", parents=[common], help="Smartly register a project root (auto-maps .agents/skills + detected IDE skill dirs)")
+    p_tap.add_argument("alias", help="Short project alias (e.g. my-app)")
+    p_tap.add_argument("project_dir", help="Project root folder path (no need to append .agents/skills)")
+    p_tap.add_argument("--ides", default="auto", help="auto or comma-separated subset of: agents,claude,cursor,codex")
+    p_tap.add_argument("--mode", choices=("copy", "link", "junction", "symlink"), default="copy")
+    p_tap.add_argument("--description", default="")
     tgt_sub.add_parser("list", parents=[common], help="List registered deployment targets")
 
     p_dep = sub.add_parser("deploy", parents=[common], help="Deploy a skill to a global or project target")
@@ -563,6 +575,19 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
             "Try these commands:",
             *[f"  {c}" for c in res["next_steps"]],
         ]
+        return (res, "\n".join(lines))
+
+    if cmd == "scan-project":
+        res = scan_project(args.project_dir)
+        lines = [
+            f"Project `{res['project_name']}` ({res['project_root']})",
+            f"  Git repo       : {res['is_git_repo']} (recommend --local-only: {res['recommended_local_only']})",
+            f"  Tech stack     : {', '.join(res['tech_stack']) or 'none detected'}",
+            f"  Skill dirs     : {', '.join(res['recommended_skill_paths'])}",
+            f"  Existing skills: {res['existing_skill_count']}",
+        ]
+        for s in res["existing_skills"]:
+            lines.append(f"    - [{s['ide']}] {s['name']} (~{s['metadata_tokens']} tok) — {s['description']}")
         return (res, "\n".join(lines))
 
     ws = resolve_workspace(args.workspace)
@@ -1035,7 +1060,26 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
             return (res, f"Detected/initialized targets: added {', '.join(res['added']) or 'none'} (total {res['total_targets']}).")
         if args.tgt_cmd == "add":
             res = target_add(ws, args.alias, args.paths, mode=args.mode, scope=args.scope, description=args.description)
-            return (res, f"Saved target `{res['alias']}` ({res['config']['mode']}): {', '.join(res['config']['paths'])}")
+            lines = [f"Saved target `{res['alias']}` ({res['config']['mode']}): {', '.join(res['config']['paths'])}"]
+            for w in res.get("warnings") or []:
+                lines.append(f"  WARNING: {w}")
+            return (res, "\n".join(lines))
+        if args.tgt_cmd == "add-project":
+            res = target_add_project(
+                ws,
+                args.alias,
+                args.project_dir,
+                ides=_split_csv(args.ides),
+                mode=args.mode,
+                description=args.description,
+            )
+            lines = [
+                f"Registered project `{res['alias']}` ({res['project_root']}) -> {', '.join(res['config']['paths'])}",
+                f"  Tech stack: {', '.join(res['tech_stack']) or 'generic'} | Git repo: {res['is_git_repo']} | Existing skills: {res['existing_skill_count']}",
+            ]
+            for h in res.get("hints") or []:
+                lines.append(f"  💡 {h}")
+            return (res, "\n".join(lines))
         items = target_list(ws)
         lines = [f"  - {t['alias']} [{t.get('scope')}|{t.get('mode')}]: {', '.join(t['paths'])}" for t in items]
         return ({"targets": items}, "\n".join(lines) or "No targets configured.")

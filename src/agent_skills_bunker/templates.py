@@ -383,7 +383,8 @@ description: >-
 
 1. 运行 `skill-bunker target list --json` 确认可用全局或项目目标（支持单目标多 IDE 路径组，含自动聚合本机所有已装工具的 `global-all`）。
 2. 当用户说“**装到全局**”时：先向用户展示本机探测到的 AI 工具列表（如 Antigravity / `.agents` / Claude Code / Cursor），确认是装到 `global-all`（全部工具同步生效）还是仅装指定工具！安装完成后提醒用户：**如当前会话未自动识别新 Skill，新开一个对话即可生效**。
-3. 当用户说“**装到某个具体项目**”时：先问清目标项目文件夹路径，并询问是否需要 `--local-only`（写入 `.git/info/exclude` 无痕模式，绝不污染团队 Git）；安装完成后提醒用户**去打开那个项目文件夹使用**。
+3. 当用户说“**装到某个具体项目**”时：先问清目标项目**根目录路径**，优先用 **`skill-bunker target add-project <别名> <项目根目录>`** 自动映射 `.agents/skills` 与已有 IDE 子目录（不要手拼路径防误装到项目根目录！），若该项目是 Git 仓库主动询问是否加 `--local-only`（写入 `.git/info/exclude` 无痕模式，绝不污染团队 Git）；安装完成后提醒用户**去打开那个项目文件夹并新开对话即可生效**。
+   - 若项目里原本就裸装过野生 Skill，注册目标后可直接运行 `skill-bunker ingest --from <别名>` 一键逆向收编进冷库体检并自动登记已装状态！
 4. 分发组合前先跑 `skill-bunker profile check <name> --json`（或对指定列表跑 `collisions` + `budget`），核查高危、常驻 Token、双通道触发冲突与缺失依赖；若同一子分类下同时混有中文与英文 Skill，请额外做一次语义撞车复核。
 5. 需要新建或调整项目专属 Profile 时，直接调用 `skill-bunker profile create / edit`（避免手改 JSON）；严禁未经用户针对具体名称二次确认执行 `profile delete`、`undeploy --force`、`delete` 或 `trash empty`。
 
@@ -424,8 +425,8 @@ description: >-
 先判断属于以下哪类场景（可组合）：
 - **场景 A（单次具体任务 / 粘贴完整长提示词）**：从提示词中提取目标、交付物格式（Word/Excel/PDF/PPT/代码/图表）、技术栈、隐含阶段与约束，拆出 **2~4 个即时能力槽**。
 - **场景 B（新建项目 / 业务领域长期配装）**：
-  - 根据用户描述的项目定位、目标受众、核心业务/领域（如跨境电商运营、自媒体内容矩阵、个人理财知识库、SaaS 全栈研发等）——若用户提供了已有项目路径，可顺手只读查看其 `README.md` / `package.json` / `pyproject.toml` 快速识别技术栈与目录结构；
-  - 将项目拆解为 **「常驻核心层（高频必装，控制常驻 Token、严防冲突）」** 与 **「按需阶段层（仅特定环节启用）」** 两层能力槽。
+  - 若用户提供了已有项目文件夹路径，**第一时间只读运行 `skill-bunker scan-project <项目路径> --json`**（0.1 秒自动识别技术栈、Git 状态、README 摘要与该项目里已装的现存 Skill，绝不重复推荐且顺手发现可收编的野生 Skill）；
+  - 结合用户描述的项目定位、目标受众、核心业务/领域，将项目拆解为 **「常驻核心层（高频必装，控制常驻 Token、严防冲突）」** 与 **「按需阶段层（仅特定环节启用）」** 两层能力槽。
 
 ## 步骤 2：全库语义精排（Private Vault First & 跨语种双向检索）
 - 运行 `skill-bunker catalog-brief --json`（或 `python skill_bunker.py catalog-brief --json`）一次性通览私有库能力画像（当库超过 150 个时，先看 `category_counts` 或用 `--category <大类> --compact` 分片拉取）；
@@ -445,7 +446,7 @@ description: >-
 ## 步骤 4：整队联合体检与一键落地
 - 对最终推荐的小队做语义冲突复核 + `collisions` / `budget`（估算常驻总 Token 与缺失 CLI 依赖）；
 - **单次任务场景**：给出直接可执行的 `activate` 或 `deploy` 命令；
-- **项目/领域长期配装场景**：主动建议通过 `skill-bunker profile create proj-<name> --include ...` 将常驻核心包沉淀为项目专属 Profile，并给出 `target add` + `deploy-profile <profile> --to <project> [--local-only]` 一键整包落地命令，方便后续长期 `sync` 演进。
+- **项目/领域长期配装场景**：主动建议通过 `skill-bunker profile create proj-<name> --include ...` 将常驻核心包沉淀为项目专属 Profile，并给出 `target add-project <alias> <项目根目录>` + `deploy-profile <profile> --to <alias> [--local-only]` 一键整包落地命令，方便后续长期 `sync` 演进。
 """,
 }
 
@@ -948,6 +949,8 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
       border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-md);
     }}
     .b-deployed {{ color: var(--ok); background: var(--ok-bg); border-color: var(--ok-border); }}
+    .badge-click {{ cursor: pointer; font-family: inherit; transition: filter 0.12s ease, transform 0.12s ease; }}
+    .badge-click:hover {{ filter: brightness(0.95); transform: translateY(-1px); }}
     .b-pin {{ color: #b45309; background: #fef3c7; border-color: #fde68a; }}
     .compare-bar {{
       position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(90px);
@@ -1246,6 +1249,19 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
       renderTabs();
       render();
     }}
+    function filterByTarget(alias) {{
+      closeModal();
+      currentGroup = "_deployed";
+      quickFilter = "";
+      document.getElementById("statusFilter").value = "";
+      document.getElementById("riskFilter").value = "";
+      document.getElementById("evalFilter").value = "";
+      document.getElementById("langFilter").value = "";
+      document.getElementById("q").value = alias;
+      renderTabs();
+      render();
+      showToast(`已筛选装在 ${{alias}} 的 Skill`);
+    }}
     function resetFilters() {{
       currentGroup = "";
       quickFilter = "";
@@ -1405,7 +1421,7 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
           <span class="badge b-${{s.risk_level || 'low'}}">${{esc(RISK_LABELS[s.risk_level] || "安全放心")}}</span>
           <span class="badge">${{esc(langText)}}</span>
           <span class="badge">${{esc(osText)}}</span>
-          ${{depTargets.length ? `<span class="badge b-deployed">📍 已装：${{esc(depTargets.join(" · "))}}</span>` : ""}}
+          ${{depTargets.map(t => `<button type="button" class="badge b-deployed badge-click" onclick="filterByTarget('${{esc(t)}}')" title="点击只看装在 ${{esc(t)}} 的 Skill">📍 已装：${{esc(t)}}</button>`).join("")}}
         </div>
         ${{tabsHtml}}
         ${{tabBody}}
@@ -1506,7 +1522,7 @@ def render_dashboard_html(catalog: dict[str, Any]) -> str:
             <span class="badge b-purple">${{esc(EVAL_LABELS[s.eval_level] || "🆕 刚收录")}}</span>
             ${{score ? `<span class="badge">${{score}}</span>` : ""}}
             ${{s.is_active ? '<span class="badge b-accent">🧪 正在试用</span>' : ''}}
-            ${{depTargets.length ? `<span class="badge b-deployed">📍 已装：${{esc(depTargets.join(" · "))}}</span>` : ''}}
+            ${{depTargets.map(t => `<button type="button" class="badge b-deployed badge-click" onclick="filterByTarget('${{esc(t)}}')" title="点击只看装在 ${{esc(t)}} 的 Skill">📍 ${{esc(t)}}</button>`).join("")}}
             ${{s.active_variant === "custom" ? '<span class="badge b-accent">已微调</span>' : ''}}
             ${{s.upstream_updated ? '<span class="badge b-medium">有新版本</span>' : ''}}
           </div>

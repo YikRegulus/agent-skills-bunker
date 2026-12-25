@@ -19,9 +19,10 @@
 **不用装 Git、不用 `pip install`、不用配 API Key、甚至不用手动初始化：**
 
 1. 在 GitHub 点击 **`Code → Download ZIP`**，解压到任意文件夹（例如 `D:\AgentSkills调度台`）。
-2. 用 **Antigravity / Claude Code / Cursor / Codex** 直接打开这个解压后的文件夹。
+2. 用 **Antigravity / Claude Code / Cursor / Codex** 打开**直接包含 `AGENTS.md` 和 `skill_bunker.py` 的那一层文件夹**。
+   > **⚠️ 解压防踩坑提醒（非常重要）**：右键解压 GitHub 压缩包常会多套一层 `agent-skills-bunker-main\` 子目录！**千万不要打开外层空壳目录**，一定要直接打开里面能一眼看到 `AGENTS.md` 的那一层，否则宿主 Agent 不会自动加载内置的 6 个 `bunker-*` 元 Skill！*（3 秒自检暗号：打开后随便问一句“你能看到 `bunker-bootstrap` 吗？”，回答能看到就说明打开对了。）*
 3. **直接说人话提需求**——丢一个 GitHub 链接、贴一段公众号/论坛看到的 Prompt，或者直接问：
-   > “帮我整理电脑里已有的 skill” / “我要做这件事：…… 帮我推荐适合的 skill”
+   > “帮我整理电脑里已有的 skill” / “帮我扫描下 `D:\projects\my-app` 推荐一套适合的 skill”
 
 背后全自动完成的一切：
 - 根目录内置的 `AGENTS.md`、`CLAUDE.md`、零安装启动器 `skill_bunker.py` 和 **6 个 `bunker-*` 管理元 Skill** 会静默检测 Python 3.11+（缺失或遇到 Windows 商店假占位符会主动询问帮你一键装好）、1 秒自动建好隔离的 `./vault/` 个人库，并在无 Git 环境下走纯 Python GitHub ZIP / API 通道拉取与检查更新。
@@ -42,6 +43,21 @@ skill-bunker init
 # 或先用 10 秒零风险示范库体验离线看板与全部功能：
 skill-bunker demo ./demo-vault
 ```
+
+---
+
+## 跨项目日常怎么用？（零侵入「双窗口分工」标准流程）
+
+无需修改任何全局 Agent 规则、也无需强制全局安装命令行，把本文件夹当作**独立的调度总控窗口**即可干净管遍电脑上所有项目：
+
+1. **在「调度台窗口」完成选品、体检、推荐与派发**：
+   - 刷到新 Skill 链接或好 Prompt → 丢进调度台冷库体检 + 生成大白话卡片；
+   - 给某个业务项目配装 → 直接把项目根目录发给调度台（如“帮我扫一下 `D:\projects\my-app` 推荐适合的 skill”），调度台 0.1 秒只读扫描其技术栈与已有 Skill（`scan-project`），优先从私有库推荐并避坑；
+   - 一键受控部署 → 用 `target add-project` 注册项目根目录（自动映射到 `.agents/skills` 等子目录），团队 Git 项目加 `--local-only` 无痕安装，绝不污染团队代码仓库。
+2. **切回「业务项目窗口」专注干活**：
+   - 在业务项目里**新开一个对话**（刷新宿主 Agent 的 Skill 缓存），派发进去的 Skill 立刻自动生效。
+3. **在业务项目改顺手了 → 随时回「调度台窗口」沉淀复用**：
+   - 运行 `pull-back` 把业务项目里的实战调优回流进调度台的 `custom/`，以后新项目一键复用；打开 `vault/index/dashboard.html` 点击卡片上的 `📍 项目名` 徽章即可一键反查每个项目当前装着哪些装备。
 
 ---
 
@@ -102,7 +118,7 @@ skill-bunker demo ./demo-vault
 - **保守软删除与回收站**：`delete <id> [--confirm <id>]` / `prune-rejected` / `trash list|restore|empty`
 - **横评与双语推荐**：`compare [--save]` / `comparisons` / `supersede` / `catalog-brief [--category|--status|--pinned-only|--compact]` / `recommend <query> [--alt-query <translated>]`
 - **试用隔离与三方魔改**：`activate` / `deactivate` / `active` / `customize` / `diff [--mode 3way]` / `mark-merged` / `reset-custom <id> [--confirm <id>]`
-- **Profile 组包、分发与回流**：`profile list|check|create|edit|delete` / `export-curated`（附 `ATTRIBUTIONS.md`）/ `pack export|import` / `target init|add|list`（含 `global-all`）/ `deploy [--local-only] [--trial]` / `deploy-profile` / `undeploy` / `installed`（账本 + 磁盘实扫野生 Skill）/ `deploy-status` / `sync` / `pull-back [--path] [--sync-siblings]`
+- **Profile 组包、分发与回流**：`scan-project <项目根目录>` / `profile list|check|create|edit|delete` / `export-curated`（附 `ATTRIBUTIONS.md`）/ `pack export|import` / `target init|add|add-project|list`（含 `global-all`）/ `deploy [--local-only] [--trial]` / `deploy-profile` / `undeploy` / `installed`（账本 + 磁盘实扫野生 Skill）/ `deploy-status` / `sync` / `pull-back [--path] [--sync-siblings]`
 - **独立大模型模式（可选）**：`llm config|show|test` / `ai analyze` / `ai triage` / `ai compare` / `ai recommend`
 
 </details>
