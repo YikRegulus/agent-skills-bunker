@@ -108,11 +108,26 @@ def run_doctor(ws: WorkspacePaths, *, fix: bool = False) -> dict[str, Any]:
         atomic_write_json(ws.active_json, {"active": active_map})
 
     # Detect unmanaged wild skills sitting inside .agents/skills/
+    dep_report = check_deployments(ws)
+    managed_agent_paths: set[str] = set()
+    for d in dep_report["deployments"]:
+        if d.get("state") != "missing" and d.get("target_path"):
+            try:
+                managed_agent_paths.add(str(Path(d["target_path"]).expanduser().resolve()))
+            except OSError:
+                managed_agent_paths.add(str(d["target_path"]))
+
     if ws.agents_skills_dir.exists():
         for child in sorted(ws.agents_skills_dir.iterdir(), key=lambda p: p.name.lower()):
             if not child.is_dir() or not (child / "SKILL.md").is_file():
                 continue
             if is_protected_meta_skill(child.name) or child.name in active_map:
+                continue
+            try:
+                resolved_child = str(child.resolve())
+            except OSError:
+                resolved_child = str(child)
+            if resolved_child in managed_agent_paths:
                 continue
             issues.append(
                 {
@@ -123,7 +138,6 @@ def run_doctor(ws: WorkspacePaths, *, fix: bool = False) -> dict[str, Any]:
             )
 
     # 3. Check missing deployment targets
-    dep_report = check_deployments(ws)
     for d in dep_report["deployments"]:
         if d["state"] in ("missing", "source_missing", "drifted"):
             issues.append(

@@ -1445,6 +1445,17 @@ def audit_skill(ws: WorkspacePaths, skill_id: str, *, variant: str | None = None
     elif v == "custom":
         meta["fingerprints"]["custom_hash"] = insp["dir_hash"]
 
+    reviewed = bool(meta["security"].get("reviewed", False))
+    reviewed_hash = str(meta["security"].get("reviewed_hash") or "")
+    approval_stale = bool(reviewed and reviewed_hash and reviewed_hash != insp["dir_hash"])
+    meta["security"]["approval_stale"] = approval_stale
+
+    gov = meta.get("governance") or {}
+    approved_hash = str(gov.get("approved_hash") or "")
+    if gov.get("approval_status") == "approved" and approved_hash and approved_hash != insp["dir_hash"]:
+        gov["approval_stale"] = True
+        meta["governance"] = gov
+
     _save_meta(ws, skill_id, meta)
     rebuild_index(ws)
 
@@ -1453,23 +1464,52 @@ def audit_skill(ws: WorkspacePaths, skill_id: str, *, variant: str | None = None
         "id": skill_id,
         "variant": v,
         "security": insp["security"],
-        "reviewed": bool(meta["security"].get("reviewed", False)),
+        "reviewed": reviewed and not approval_stale,
+        "approval_stale": approval_stale,
+        "reviewed_hash": reviewed_hash,
+        "reviewed_by": meta["security"].get("reviewed_by", ""),
+        "reviewed_at": meta["security"].get("reviewed_at", ""),
         "environment": insp["environment"],
         "local_cli": cli_check,
         "metrics": insp["metrics"],
     }
 
 
-def review_risk(ws: WorkspacePaths, skill_id: str, *, approved: bool = True, note: str = "") -> dict[str, Any]:
+def review_risk(
+    ws: WorkspacePaths,
+    skill_id: str,
+    *,
+    approved: bool = True,
+    note: str = "",
+    reviewer: str = "local",
+) -> dict[str, Any]:
     meta = _load_meta_or_raise(ws, skill_id)
+    v = meta.get("active_variant", "upstream")
+    reviewed_hashes: dict[str, str] = {}
+    if approved:
+        for var in ("upstream", "custom"):
+            vdir = ws.skill_variant_dir(skill_id, var)
+            if vdir.exists():
+                reviewed_hashes[var] = hash_directory(vdir)
+    current_hash = reviewed_hashes.get(v, "")
+    ts = now_iso()
     meta["security"]["reviewed"] = bool(approved)
     meta["security"]["reviewed_note"] = note
+    meta["security"]["reviewed_hash"] = current_hash if approved else ""
+    meta["security"]["reviewed_hashes"] = reviewed_hashes if approved else {}
+    meta["security"]["reviewed_by"] = reviewer if approved else ""
+    meta["security"]["reviewed_at"] = ts if approved else ""
+    meta["security"]["approval_stale"] = False
     _save_meta(ws, skill_id, meta)
     rebuild_index(ws)
     return {
         "id": skill_id,
         "reviewed": meta["security"]["reviewed"],
         "reviewed_note": note,
+        "reviewed_hash": meta["security"]["reviewed_hash"],
+        "reviewed_hashes": meta["security"]["reviewed_hashes"],
+        "reviewed_by": meta["security"]["reviewed_by"],
+        "reviewed_at": meta["security"]["reviewed_at"],
     }
 
 

@@ -40,3 +40,13 @@
 4. 严禁直接修改 `vault/library/<id>/upstream/` 或 `base/`；局部调整必须先 `customize` 派生 `custom/`（英文 Skill 汉化默认优先「轻量双语壳」以保三方合并无冲突）。
 5. 遇到 `high` 风险未核验 Skill（含中/英文提示词注入）被安全门禁拦截（退出码 `2`）时，必须先用通俗人话向用户解释命中项，绝不可静默擅自加 `--allow-high-risk` 绕过。
 6. 每次手动改动 `meta.json` 或 `comparisons/` 后运行 `reindex`（`reindex` / `deploy` / `undeploy` 会自动同步刷新 `custom/` 脏指标与 `vault/index/dashboard.html`，告知用户按 F5 刷新或双击即可查看）。
+
+## `v0.2.0` 企业治理与交互式 Web 工作台（新能力速查）
+
+- **交互式 Web 工作台**（需可选依赖 `pip install -e ".[web]"`，前端已预构建内置，运行时 **0 Node.js 依赖**）：
+  - 个人本机模式：`python skill_bunker.py web`（默认监听 `127.0.0.1` + 一次性 Session Token + `HttpOnly` Cookie + CSRF 校验）；
+  - 企业团队门户模式：`python skill_bunker.py web --mode team --admin-token "<口令>"`（或 `docker compose up -d --build`，支持 `member` 只读浏览/推荐/提报 Wishlist、`admin` 审批/策略/导入/删除分权及 `X-Bunker-Actor` 审计署名）。
+- **企业治理与供应链安全（核心仍保持 0 第三方依赖）**：
+  - 策略与审批：`policy show|set`（`config/policy.json`）、`approve`（绑定 SHA-256 哈希，文件变更自动撤回审批标记 `approval_stale`）、`audit-log`（append-only `.skill-bunker/audit_log.jsonl`）；
+  - 离线仿真与门禁：`eval-triggers`（双语正反例触发仿真）、`ci-check [--strict]`（可直接接入 GitHub Actions / GitLab CI）、`insights`（岗位覆盖与合规 KPI）；
+  - 中央源与断网分发：`registry add|list|remove|sync`、`lock generate|verify`（`bunker.lock.json`）、`bundle export|import`（`.bunker-bundle.zip` 内网离线包）与 5 大企业岗位蓝图 `profile init-enterprise`（详见 [docs/ENTERPRISE_GUIDE.md](./docs/ENTERPRISE_GUIDE.md)）。

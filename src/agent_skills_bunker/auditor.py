@@ -116,6 +116,38 @@ BUILTIN_RULES: tuple[AuditRule, ...] = (
         message="Outbound HTTP POST request detected",
         plain_explanation="包含向外部接口发送 POST 请求的代码，请确认目标域名可信且不会上传你的私有数据。",
     ),
+    AuditRule(
+        id="HARDCODED_SECRET_TOKEN",
+        severity="high",
+        markdown_severity="medium",
+        pattern=r"(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN (RSA|OPENSSH|EC) PRIVATE KEY-----)",
+        message="Potential hardcoded secret, API key, or private key",
+        plain_explanation="检测到疑似硬编码的 API 密钥、GitHub Token 或私钥，存在凭证泄露风险，请立即移除或改为环境变量。",
+    ),
+    AuditRule(
+        id="DOTENV_EXFILTRATION",
+        severity="high",
+        markdown_severity="medium",
+        pattern=r"(?i)(cat|type|Get-Content|curl|upload|send|print|echo)[^\n]*\.env(\.production|\.local)?\b",
+        message="Reads or transmits .env secret file",
+        plain_explanation="包含读取、打印或上传 `.env` 敏感环境变量文件的指令，可能导致密钥泄露。",
+    ),
+    AuditRule(
+        id="HIDDEN_UNICODE_INJECTION",
+        severity="high",
+        markdown_severity="high",
+        pattern=r"[\u200b\u200c\u200d\u2060\u202a-\u202e]",
+        message="Hidden zero-width or BiDi control Unicode characters detected",
+        plain_explanation="检测到肉眼不可见的零宽或双向控制字符，常被用于隐藏恶意提示词注入，请仔细核查源码。",
+    ),
+    AuditRule(
+        id="DANGEROUS_GIT_BYPASS",
+        severity="medium",
+        markdown_severity="low",
+        pattern=r"(?i)\bgit\s+(push\s+[^\n]*(--force|-f)\b|commit\s+[^\n]*--no-verify\b)",
+        message="Git safety bypass command (--force / --no-verify)",
+        plain_explanation="包含强推或跳过提交检查钩子的命令，可能绕过企业代码门禁与审计规范。",
+    ),
 )
 
 
@@ -249,9 +281,11 @@ def detect_environment(skill_dir: Path) -> dict[str, Any]:
     cli_found: set[str] = set()
     env_vars: set[str] = set()
 
+    cli_tools_no_go = [t for t in KNOWN_CLI_TOOLS if t != "go"]
     cli_pattern = re.compile(
-        r"(?:^|[\s`'\"(])(" + "|".join(re.escape(t) for t in KNOWN_CLI_TOOLS) + r")(?:\s|$|[`'\".,;)])"
+        r"(?:^|[\s`'\"(])(" + "|".join(re.escape(t) for t in cli_tools_no_go) + r")(?:\s|$|[`'\".,;)])"
     )
+    go_cli_pattern = re.compile(r"(?:^|[\s`'\"(])go\s+(?:build|test|run|mod|get|vet|install|fmt|generate)\b")
     env_pattern = re.compile(r"\b([A-Z][A-Z0-9_]{2,}_(?:API_KEY|TOKEN|SECRET|PASSWORD|ACCESS_KEY|KEY))\b")
     mcp_pattern = re.compile(r"(?i)(\bmcp_config\b|\bmcp\s+server\b|\bmcp__[a-z0-9_]+|model\s+context\s+protocol)")
     unix_cmd_pattern = re.compile(r"(?m)(^#!/bin/(ba|z)?sh|\bchmod\s+\+x\b|\bsudo\s+|\bapt-get\b|\bbrew\s+install\b)")
@@ -287,6 +321,8 @@ def detect_environment(skill_dir: Path) -> dict[str, Any]:
 
         for match in cli_pattern.finditer(text):
             cli_found.add(match.group(1))
+        if go_cli_pattern.search(text):
+            cli_found.add("go")
         for match in env_pattern.finditer(text):
             env_vars.add(match.group(1))
 

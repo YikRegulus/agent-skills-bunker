@@ -376,7 +376,21 @@ def deploy_skill(
     tcfg = targets[target_alias]
     meta = _load_meta_or_raise(ws, skill_id)
     chosen_variant = variant or meta.get("active_variant", "upstream")
-    insp = enforce_security_gate(ws, meta, chosen_variant, allow_high_risk=allow_high_risk)
+    pol = read_json(ws.policy_config, {}) or {}
+    eff_allow_high_risk = allow_high_risk
+    if pol.get("mode") == "enterprise":
+        if pol.get("block_high_risk_override") and allow_high_risk:
+            eff_allow_high_risk = False
+        if pol.get("require_approved_for_deploy"):
+            gov = meta.get("governance") or {}
+            if gov.get("approval_status") != "approved" or gov.get("approval_stale"):
+                from ..models import SecurityGateError
+
+                raise SecurityGateError(
+                    f"Enterprise policy blocks deploying `{skill_id}` before it is approved (status={gov.get('approval_status', 'draft')}, stale={bool(gov.get('approval_stale'))}).",
+                    details={"skill_id": skill_id, "reason": "APPROVAL_REQUIRED"},
+                )
+    insp = enforce_security_gate(ws, meta, chosen_variant, allow_high_risk=eff_allow_high_risk)
 
     req_mode = normalize_deploy_mode(mode, default=tcfg.get("mode", "copy"))
     src_dir = ws.skill_variant_dir(skill_id, chosen_variant)
@@ -686,7 +700,8 @@ def list_installed(ws: WorkspacePaths, *, target_alias: str | None = None) -> di
                 if resolved_child in managed_paths_all or child.name in seen_skills:
                     continue
                 if child.name in unmanaged_by_name:
-                    unmanaged_by_name[child.name]["paths"].append(resolved_child)
+                    if resolved_child not in unmanaged_by_name[child.name]["paths"]:
+                        unmanaged_by_name[child.name]["paths"].append(resolved_child)
                     continue
                 m = compute_variant_metrics(child)
                 mtok = int(m.get("metadata_tokens", 0) or 0)

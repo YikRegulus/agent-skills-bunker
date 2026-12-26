@@ -113,6 +113,90 @@ def default_audit_rules_config() -> dict[str, Any]:
     }
 
 
+def default_enterprise_profiles() -> dict[str, Any]:
+    """Role-based enterprise blueprints covering AI dev, AI PM, QA/DevOps, data/ops, and design/docs."""
+    return {
+        "role-ai-dev": {
+            "description": "企业岗位包 · AI 编程与全栈研发（前端/后端/代码审查/Skill 工程）",
+            "variant_preference": "custom_first",
+            "include": [],
+            "exclude": [],
+            "match": {
+                "statuses": ["adopted", "customized"],
+                "categories": [
+                    "engineering/frontend-ui",
+                    "engineering/backend-api",
+                    "engineering/code-quality",
+                    "engineering/data-ai-dev",
+                    "agent/skill-prompt",
+                ],
+                "tags": [],
+            },
+        },
+        "role-ai-pm": {
+            "description": "企业岗位包 · AI 产品经理与方案落地（调研/写作/流程图/提示词）",
+            "variant_preference": "custom_first",
+            "include": [],
+            "exclude": [],
+            "match": {
+                "statuses": ["adopted", "customized"],
+                "categories": [
+                    "work/research-info",
+                    "work/writing-docs",
+                    "work/productivity-workflow",
+                    "agent/skill-prompt",
+                ],
+                "tags": [],
+            },
+        },
+        "role-qa-devops": {
+            "description": "企业岗位包 · 测试与运维提效（QA/E2E/CI-CD/代码门禁）",
+            "variant_preference": "custom_first",
+            "include": [],
+            "exclude": [],
+            "match": {
+                "statuses": ["adopted", "customized"],
+                "categories": [
+                    "engineering/testing-qa",
+                    "engineering/devops-cloud",
+                    "engineering/code-quality",
+                ],
+                "tags": [],
+            },
+        },
+        "role-data-ops": {
+            "description": "企业岗位包 · 数据分析与业务运营（表格/SQL/调研/沟通运营）",
+            "variant_preference": "custom_first",
+            "include": [],
+            "exclude": [],
+            "match": {
+                "statuses": ["adopted", "customized"],
+                "categories": [
+                    "work/data-spreadsheets",
+                    "work/research-info",
+                    "work/communication-ops",
+                ],
+                "tags": [],
+            },
+        },
+        "role-design-docs": {
+            "description": "企业岗位包 · 设计与文档协同（UI/多媒体/Word-PPT/写作）",
+            "variant_preference": "custom_first",
+            "include": [],
+            "exclude": [],
+            "match": {
+                "statuses": ["adopted", "customized"],
+                "categories": [
+                    "work/design-media",
+                    "work/writing-docs",
+                    "engineering/frontend-ui",
+                ],
+                "tags": [],
+            },
+        },
+    }
+
+
 def default_wishlist_config() -> dict[str, Any]:
     return {"items": []}
 

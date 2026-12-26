@@ -7,7 +7,7 @@
 
 **An open-source AI Agent Skill Vault, Security Auditor, Evaluator, 3-Way Customizer, and Bilingual Scenario Recommender — built for both developers and everyday work/life Agent users.**
 
-[简体中文文档 (README.zh-CN.md)](./README.zh-CN.md) · [Complete Step-by-Step User Guide (中文保姆级教程)](./docs/USER_GUIDE.md) · [Changelog](./CHANGELOG.md)
+[简体中文文档 (README.zh-CN.md)](./README.zh-CN.md) · [Complete User Guide (中文保姆级教程)](./docs/USER_GUIDE.md) · [Enterprise Adoption Guide (企业落地指南)](./docs/ENTERPRISE_GUIDE.md) · [Changelog](./CHANGELOG.md)
 
 ---
 
@@ -134,8 +134,9 @@ If not installed via `pip`, replace `skill-bunker` with `python skill_bunker.py`
 
 ## Roadmap
 
-- **Phase 1 (Current — v0.1.0)**: Zero-dependency Python core engine + CLI + 6 built-in Agent meta-skills + 5-layer soft-delete `.trash/` safety + 6-stage bilingual workflow + rich offline HTML dashboard + 3-OS CI.
-- **Phase 2 (Planned)**: Local interactive Web Workbench directly wrapping the stateless `src/agent_skills_bunker/services/*` layer.
+- **Phase 1 (`v0.1.0`)**: Zero-dependency Python core engine + CLI + 6 built-in Agent meta-skills + 5-layer soft-delete `.trash/` safety + 6-stage bilingual workflow + rich offline HTML dashboard + 3-OS CI.
+- **Phase 2 (Current — `v0.2.0`)**: Pre-built React + FastAPI interactive **Web Workbench** (`skill-bunker web`, zero Node.js at runtime), **Enterprise Governance** (`policy.json`, hash-bound approvals, append-only audit log, offline `eval-triggers`, `ci-check` PR gate), **Team Registry / Lockfile / Air-Gapped Bundles**, 5 role blueprints, and Docker Compose deployment for enterprise teams (`--mode team`).
+- **Phase 3 (Planned)**: MCP Server mode and SSO/OIDC enterprise directory integration.
 
 ## Contributing & License
 

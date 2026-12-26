@@ -39,6 +39,7 @@ KNOWN_GLOBAL_TARGETS: tuple[tuple[str, str, str], ...] = (
     ("global-claude", "~/.claude/skills", "Claude Code global skills directory"),
     ("global-cursor", "~/.cursor/skills", "Cursor global skills directory"),
     ("global-codex", "~/.codex/skills", "Codex global skills directory"),
+    ("global-windsurf", "~/.codeium/windsurf/skills", "Windsurf global skills directory"),
 )
 
 
@@ -123,6 +124,23 @@ def init_workspace(
     _write_if_missing_json(ws.profiles_config, default_profiles_config())
     _write_if_missing_json(ws.audit_rules_config, default_audit_rules_config())
     _write_if_missing_json(ws.wishlist_config, default_wishlist_config())
+    _write_if_missing_json(
+        ws.policy_config,
+        {
+            "schema_version": 1,
+            "mode": "personal",
+            "org_name": "",
+            "allowed_source_domains": [],
+            "blocked_source_domains": [],
+            "blocked_licenses": [],
+            "require_review_for_medium": False,
+            "block_high_risk_override": False,
+            "require_approved_for_deploy": False,
+            "max_profile_metadata_tokens": 2500,
+            "max_collision_jaccard": 0.45,
+        },
+    )
+    _write_if_missing_json(ws.registries_config, {"registries": []})
     _write_if_missing_json(ws.targets_example, default_targets_example())
     _write_if_missing_json(ws.config_dir / "llm.example.json", default_llm_example())
 

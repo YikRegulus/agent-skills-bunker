@@ -90,6 +90,14 @@ class WorkspacePaths:
         return self.config_dir / "wishlist.json"
 
     @property
+    def policy_config(self) -> Path:
+        return self.config_dir / "policy.json"
+
+    @property
+    def registries_config(self) -> Path:
+        return self.config_dir / "registries.json"
+
+    @property
     def targets_example(self) -> Path:
         return self.config_dir / "targets.example.json"
 
@@ -148,6 +156,14 @@ class WorkspacePaths:
     @property
     def deployments_json(self) -> Path:
         return self.state_dir / "deployments.json"
+
+    @property
+    def audit_log_path(self) -> Path:
+        return self.state_dir / "audit_log.jsonl"
+
+    @property
+    def lockfile_path(self) -> Path:
+        return self.root / "bunker.lock.json"
 
     @property
     def agents_skills_dir(self) -> Path:

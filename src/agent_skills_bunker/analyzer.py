@@ -112,6 +112,20 @@ def jaccard_similarity(a: set[str], b: set[str]) -> float:
     return inter / union if union else 0.0
 
 
+def score_text_overlap(query: str, document: str) -> float:
+    """Bilingual recall-biased overlap score between a user prompt and a skill descriptor."""
+    q_terms = extract_terms(query)
+    d_terms = extract_terms(document)
+    if not q_terms or not d_terms:
+        return 0.0
+    inter = len(q_terms & d_terms)
+    if inter == 0:
+        return 0.0
+    recall = inter / len(q_terms)
+    jac = inter / len(q_terms | d_terms)
+    return 0.7 * recall + 0.3 * jac
+
+
 def detect_collisions(
     skill_metas: list[dict[str, Any]],
     *,

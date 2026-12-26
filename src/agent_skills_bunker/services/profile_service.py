@@ -13,7 +13,7 @@ from ..auditor import check_local_cli_availability
 from ..fs_utils import atomic_write_json, atomic_write_text, copy_directory, read_json, remove_mount
 from ..models import DuplicateSkillError, SkillBunkerError, category_matches, now_iso, slugify
 from ..paths import WorkspacePaths
-from ..templates import default_bunker_config, default_profiles_config
+from ..templates import default_bunker_config, default_enterprise_profiles, default_profiles_config
 from .activate_service import enforce_security_gate
 from .index_service import load_all_metas
 from .library_service import import_git, import_local, import_npx, import_url, update_meta
@@ -25,6 +25,22 @@ BUILTIN_PROFILES = frozenset({"curated-all", "life-assistant", "work-essentials"
 def load_profiles(ws: WorkspacePaths) -> dict[str, Any]:
     data = read_json(ws.profiles_config, default_profiles_config()) or default_profiles_config()
     return dict(data.get("profiles") or {})
+
+
+def init_enterprise_profiles(ws: WorkspacePaths, *, overwrite: bool = False) -> dict[str, Any]:
+    """Inject the 5 enterprise role blueprint profiles into config/profiles.json."""
+    profiles = load_profiles(ws)
+    presets = default_enterprise_profiles()
+    added: list[str] = []
+    skipped: list[str] = []
+    for name, cfg in presets.items():
+        if name in profiles and not overwrite:
+            skipped.append(name)
+            continue
+        profiles[name] = cfg
+        added.append(name)
+    _save_profiles(ws, profiles)
+    return {"added": added, "skipped": skipped, "total_profiles": len(profiles)}
 
 
 def _save_profiles(ws: WorkspacePaths, profiles: dict[str, Any]) -> None:

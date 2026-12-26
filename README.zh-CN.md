@@ -127,8 +127,9 @@ skill-bunker demo ./demo-vault
 
 ## 路线图
 
-- **Phase 1（当前 — v0.1.0）**：零依赖 Python 核心引擎 + CLI + 6 个内置管理元 Skill + 五道防误删回收站体系 + 6 环节双语支持 + 单文件离线 HTML 看板 + 三平台 CI。
-- **Phase 2（规划中）**：本地交互式 Web 工作台（直接封装无状态 `src/agent_skills_bunker/services/*` 服务层，提供在线编辑、可视化三方 Diff 与一键操作体验）。
+- **Phase 1（`v0.1.0`）**：零依赖 Python 核心引擎 + CLI + 6 个内置管理元 Skill + 五道防误删回收站体系 + 6 环节双语支持 + 单文件离线 HTML 看板 + 三平台 CI。
+- **Phase 2（当前 — `v0.2.0`）**：内置预构建 **React + FastAPI 交互式 Web 工作台**（`skill-bunker web`，运行 0 Node.js 依赖）、**企业级治理底座**（`policy.json` 策略门禁、哈希绑定审批、`audit_log.jsonl` 审计日志、离线双语触发仿真 `eval-triggers`、`ci-check` PR 门禁）、**Team Registry / `bunker.lock.json` / 断网离线分发包**、5 大全岗位蓝图及 `Dockerfile`/`docker-compose.yml` 团队门户部署（详见 [docs/ENTERPRISE_GUIDE.md](./docs/ENTERPRISE_GUIDE.md)）。
+- **Phase 3（规划中）**：MCP Server 模式与企业 SSO/OIDC 集成。
 
 ## 参与贡献与开源协议
 

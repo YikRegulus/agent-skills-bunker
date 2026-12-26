@@ -34,17 +34,28 @@ def enforce_security_gate(
         )
     insp = inspect_variant_dir(ws, vdir)
     sec = insp["security"]
-    reviewed = bool((meta.get("security") or {}).get("reviewed", False))
-    if sec["risk_level"] == "high" and not reviewed and not allow_high_risk:
+    sec_meta = meta.get("security") or {}
+    reviewed = bool(sec_meta.get("reviewed", False))
+    rev_hashes = sec_meta.get("reviewed_hashes") or {}
+    reviewed_hash = str(rev_hashes.get(variant) or sec_meta.get("reviewed_hash") or "")
+    approval_stale = bool(reviewed and reviewed_hash and reviewed_hash != insp["dir_hash"])
+    effective_reviewed = reviewed and not approval_stale
+    if sec["risk_level"] == "high" and not effective_reviewed and not allow_high_risk:
         high_findings = [f for f in sec["findings"] if f["severity"] == "high"]
+        reason = (
+            "Previously approved hash no longer matches current files on disk (approval stale)."
+            if approval_stale
+            else f"{len(high_findings)} high-risk finding(s)."
+        )
         raise SecurityGateError(
-            f"Security gate blocked `{meta['id']}` ({variant}): {len(high_findings)} high-risk finding(s). "
+            f"Security gate blocked `{meta['id']}` ({variant}): {reason} "
             f"Inspect via `skill-bunker audit {meta['id']}`, fix in custom/, run `skill-bunker risk-review {meta['id']} --approved`, "
             "or pass --allow-high-risk.",
             details={
                 "skill_id": meta["id"],
                 "variant": variant,
                 "risk_level": "high",
+                "approval_stale": approval_stale,
                 "findings": high_findings,
             },
         )

@@ -75,18 +75,38 @@ from .services.library_service import (
     wish_list,
     wish_remove,
 )
+from .services.governance_service import (
+    eval_skill_triggers,
+    get_enterprise_insights,
+    get_policy,
+    list_audit_events,
+    run_ci_check,
+    update_governance,
+    update_policy,
+)
 from .services.profile_service import (
     check_profile,
     create_profile,
     delete_profile,
     edit_profile,
     export_curated,
+    init_enterprise_profiles,
     list_profiles,
     pack_export,
     pack_import,
     resolve_profile,
 )
 from .services.recommend_service import recommend_for_scenario
+from .services.registry_service import (
+    export_enterprise_bundle,
+    generate_lockfile,
+    import_enterprise_bundle,
+    registry_add,
+    registry_list,
+    registry_remove,
+    registry_sync,
+    verify_lockfile,
+)
 from .templates import default_bunker_config
 
 
@@ -401,6 +421,92 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pdel.add_argument("name")
     p_pdel.add_argument("--confirm", dest="confirm_name", default=None, help="Must match exact profile name")
     p_pdel.add_argument("--force-builtin", action="store_true")
+    p_pinit_ent = prof_sub.add_parser("init-enterprise", parents=[common], help="Add the 5 enterprise role blueprint profiles")
+    p_pinit_ent.add_argument("--overwrite", action="store_true")
+
+    # Enterprise governance: policy, approve, audit-log, eval-triggers, ci-check, insights
+    p_pol = sub.add_parser("policy", parents=[common], help="View or update enterprise governance policy (config/policy.json)")
+    pol_sub = p_pol.add_subparsers(dest="pol_cmd", required=True)
+    pol_sub.add_parser("show", parents=[common], help="Show current policy.json")
+    p_pset = pol_sub.add_parser("set", parents=[common], help="Update policy.json fields")
+    p_pset.add_argument("--mode", choices=("personal", "enterprise"), default=None)
+    p_pset.add_argument("--org-name", default=None)
+    p_pset.add_argument("--allowed-domains", default=None, help="Comma-separated allowed source domains")
+    p_pset.add_argument("--blocked-domains", default=None, help="Comma-separated blocked source domains")
+    p_pset.add_argument("--blocked-licenses", default=None, help="Comma-separated blocked license substrings")
+    p_pset.add_argument("--require-approved-for-deploy", choices=("true", "false"), default=None)
+    p_pset.add_argument("--require-review-for-medium", choices=("true", "false"), default=None)
+    p_pset.add_argument("--max-metadata-tokens", type=int, default=None)
+    p_pset.add_argument("--max-collision-jaccard", type=float, default=None)
+
+    p_app = sub.add_parser("approve", parents=[common], help="Update enterprise ownership, roles, and hash-bound approval status")
+    p_app.add_argument("skill_id")
+    p_app.add_argument("--status", choices=("draft", "pending_review", "approved", "deprecated"), default="approved")
+    p_app.add_argument("--owner", default=None)
+    p_app.add_argument("--department", default=None)
+    p_app.add_argument("--roles", default=None, help="Comma-separated roles (ai-dev,ai-pm,qa-devops,data-ops,design-docs)")
+    p_app.add_argument("--visibility", choices=("private", "team", "enterprise"), default=None)
+    p_app.add_argument("--note", default="")
+    p_app.add_argument("--reviewer", default="local")
+
+    p_alog = sub.add_parser("audit-log", parents=[common], help="Inspect append-only governance audit trail")
+    p_alog.add_argument("--limit", type=int, default=50)
+    p_alog.add_argument("--action", default=None)
+    p_alog.add_argument("--actor", default=None)
+    p_alog.add_argument("--target", default=None)
+
+    p_ev = sub.add_parser("eval-triggers", parents=[common], help="Run offline bilingual trigger simulation using eval_cases.json")
+    p_ev.add_argument("skill_id", nargs="?", default=None)
+
+    p_ci = sub.add_parser("ci-check", parents=[common], help="Run enterprise CI/CD gate checks on vault or profile")
+    p_ci.add_argument("--profile", default=None)
+    p_ci.add_argument("--strict", action="store_true")
+
+    sub.add_parser("insights", parents=[common], help="Show enterprise governance KPIs and role coverage")
+
+    # Team Registry, Lockfile, Air-Gapped Bundle
+    p_reg = sub.add_parser("registry", parents=[common], help="Manage enterprise central skill registries")
+    reg_sub = p_reg.add_subparsers(dest="reg_cmd", required=True)
+    reg_sub.add_parser("list", parents=[common], help="List subscribed team registries")
+    p_ra = reg_sub.add_parser("add", parents=[common], help="Subscribe to a team vault, Git repo, or bundle URL")
+    p_ra.add_argument("name")
+    p_ra.add_argument("source")
+    p_ra.add_argument("--kind", choices=("auto", "local_vault", "git", "bundle"), default="auto")
+    p_ra.add_argument("--ref", default="")
+    p_ra.add_argument("--description", default="")
+    p_rrg = reg_sub.add_parser("remove", parents=[common], help="Remove a subscribed registry")
+    p_rrg.add_argument("name")
+    p_rsy = reg_sub.add_parser("sync", parents=[common], help="Sync skills and profiles from subscribed registry(s)")
+    p_rsy.add_argument("name", nargs="?", default=None)
+    p_rsy.add_argument("--auto-adopt", action="store_true")
+
+    p_lk = sub.add_parser("lock", parents=[common], help="Generate or verify deterministic bunker.lock.json")
+    lk_sub = p_lk.add_subparsers(dest="lk_cmd", required=True)
+    p_lkg = lk_sub.add_parser("generate", parents=[common], help="Generate bunker.lock.json")
+    p_lkg.add_argument("--profile", default=None)
+    p_lkg.add_argument("-o", "--output", default=None)
+    p_lkv = lk_sub.add_parser("verify", parents=[common], help="Verify vault matches bunker.lock.json")
+    p_lkv.add_argument("lock_file", nargs="?", default=None)
+
+    p_bd = sub.add_parser("bundle", parents=[common], help="Export or import air-gapped enterprise offline bundles (.zip)")
+    bd_sub = p_bd.add_subparsers(dest="bd_cmd", required=True)
+    p_bde = bd_sub.add_parser("export", parents=[common], help="Export self-contained offline bundle archive")
+    p_bde.add_argument("--profile", default="curated-all")
+    p_bde.add_argument("-o", "--output", default=None)
+    p_bde.add_argument("--no-policy", action="store_true")
+    p_bde.add_argument("--no-reports", action="store_true")
+    p_bdi = bd_sub.add_parser("import", parents=[common], help="Offline-import and verify an enterprise bundle archive")
+    p_bdi.add_argument("bundle_file")
+    p_bdi.add_argument("--overwrite-profiles", action="store_true")
+    p_bdi.add_argument("--apply-policy", action="store_true")
+
+    # Local / Team Web Workbench
+    p_web = sub.add_parser("web", aliases=["serve"], parents=[common], help="Launch interactive Web Workbench (local or enterprise team mode)")
+    p_web.add_argument("--host", default=None, help="Bind host (defaults to 127.0.0.1 for local, 0.0.0.0 for team)")
+    p_web.add_argument("--port", type=int, default=8765, help="Preferred port (auto-increments if occupied)")
+    p_web.add_argument("--mode", choices=("local", "team"), default="local", help="local personal mode or enterprise team portal mode")
+    p_web.add_argument("--admin-token", default=None, help="Admin token for team mode (or env SKILL_BUNKER_ADMIN_TOKEN)")
+    p_web.add_argument("--no-open", action="store_true", help="Do not auto-open browser window")
 
     p_ec = sub.add_parser("export-curated", parents=[common], help="Export flattened curated folder + ATTRIBUTIONS.md")
     p_ec.add_argument("--profile", default="curated-all")
@@ -1230,6 +1336,151 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, str | None]:
             return (res, text)
         res = ai_recommend(ws, args.query, top_n=args.top)
         return (res, res["recommendation_markdown"])
+
+    if cmd == "profile" and args.prof_cmd == "init-enterprise":
+        res = init_enterprise_profiles(ws, overwrite=args.overwrite)
+        return (res, f"Enterprise role profiles: added {', '.join(res['added']) or 'none'} (total {res['total_profiles']}).")
+
+    if cmd == "policy":
+        if args.pol_cmd == "show":
+            res = get_policy(ws)
+            return (res, json.dumps(res, indent=2, ensure_ascii=False))
+        patch: dict[str, Any] = {}
+        if args.mode is not None:
+            patch["mode"] = args.mode
+        if args.org_name is not None:
+            patch["org_name"] = args.org_name
+        if args.allowed_domains is not None:
+            patch["allowed_source_domains"] = _split_csv(args.allowed_domains) or []
+        if args.blocked_domains is not None:
+            patch["blocked_source_domains"] = _split_csv(args.blocked_domains) or []
+        if args.blocked_licenses is not None:
+            patch["blocked_licenses"] = _split_csv(args.blocked_licenses) or []
+        if args.require_approved_for_deploy is not None:
+            patch["require_approved_for_deploy"] = args.require_approved_for_deploy == "true"
+        if args.require_review_for_medium is not None:
+            patch["require_review_for_medium"] = args.require_review_for_medium == "true"
+        if args.max_metadata_tokens is not None:
+            patch["max_profile_metadata_tokens"] = args.max_metadata_tokens
+        if args.max_collision_jaccard is not None:
+            patch["max_collision_jaccard"] = args.max_collision_jaccard
+        res = update_policy(ws, patch)
+        return (res, f"Updated policy.json (mode={res['mode']}, org={res['org_name'] or '-'}).")
+
+    if cmd == "approve":
+        res = update_governance(
+            ws,
+            args.skill_id,
+            owner=args.owner,
+            department=args.department,
+            roles=_split_csv(args.roles) if args.roles is not None else None,
+            visibility=args.visibility,
+            approval_status=args.status,
+            reviewer=args.reviewer,
+            review_note=args.note,
+            actor=args.reviewer,
+        )
+        return (res, f"Governance updated for `{res['id']}`: status={res['governance']['approval_status']} | roles={res['governance']['roles']}")
+
+    if cmd == "audit-log":
+        res = list_audit_events(ws, limit=args.limit, action=args.action, actor=args.actor, target=args.target)
+        lines = [f"Audit log ({res['count']} event(s)):"]
+        for ev in res["events"]:
+            lines.append(f"  - [{ev.get('timestamp')}] {ev.get('actor')} | {ev.get('action')} -> {ev.get('target')}")
+        return (res, "\n".join(lines))
+
+    if cmd == "eval-triggers":
+        res = eval_skill_triggers(ws, skill_id=args.skill_id)
+        pct = f"{res['overall_pass_rate'] * 100:.1f}%" if res["overall_pass_rate"] is not None else "N/A"
+        lines = [
+            f"Offline Trigger Eval: overall={pct} (pos {res['positive_hits']}/{res['positive_total']}, neg {res['negative_passes']}/{res['negative_total']})"
+        ]
+        for r in res["results"]:
+            if not r["has_cases"]:
+                lines.append(f"  - {r['skill_id']}: no eval_cases.json")
+            else:
+                rp = f"{r['pass_rate'] * 100:.0f}%" if r["pass_rate"] is not None else "N/A"
+                lines.append(f"  - {r['skill_id']}: {rp} (pos {r['positive_hits']}/{r['positive_total']}, neg {r['negative_passes']}/{r['negative_total']})")
+        return (res, "\n".join(lines))
+
+    if cmd == "ci-check":
+        res = run_ci_check(ws, profile=args.profile, strict=args.strict)
+        if not res["passed"]:
+            raise SkillBunkerError(
+                f"CI check failed: {res['failure_count']} failure(s), {res['warning_count']} warning(s).",
+                details=res,
+                exit_code=2,
+            )
+        return (res, f"CI check PASSED ({res['checked_skills']} skills checked, {res['warning_count']} warning(s)).")
+
+    if cmd == "insights":
+        res = get_enterprise_insights(ws)
+        text = (
+            f"Skills: {res['total_skills']} | Policy: {res['policy_mode']} | Compliance: {res['compliance_rate'] * 100:.1f}%\n"
+            f"Approval funnel: {res['approval_funnel']}\n"
+            f"Role coverage: {res['role_coverage']}"
+        )
+        return (res, text)
+
+    if cmd == "registry":
+        if args.reg_cmd == "list":
+            res = registry_list(ws)
+            lines = [f"Registries ({res['count']}):"]
+            for r in res["registries"]:
+                lines.append(f"  - {r['name']} [{r['kind']}] {r['source']} (last={r.get('last_result') or 'never'})")
+            return (res, "\n".join(lines))
+        if args.reg_cmd == "add":
+            res = registry_add(ws, args.name, args.source, kind=args.kind, ref=args.ref, description=args.description)
+            return (res, f"Added registry `{res['name']}` ({res['kind']}) -> {res['source']}")
+        if args.reg_cmd == "remove":
+            res = registry_remove(ws, args.name)
+            return (res, f"Removed registry `{res['removed']}`.")
+        res = registry_sync(ws, name=args.name, auto_adopt=args.auto_adopt)
+        return (res, f"Synced {res['synced_count']} registry(s): {res['results']}")
+
+    if cmd == "lock":
+        if args.lk_cmd == "generate":
+            res = generate_lockfile(ws, profile_name=args.profile, output_path=args.output)
+            return (res, f"Generated lockfile ({res['skill_count']} skills): {res['lockfile_path']}")
+        res = verify_lockfile(ws, lock_path=args.lock_file)
+        if not res["ok"]:
+            raise SkillBunkerError(
+                f"Lockfile verification FAILED: {len(res['mismatched'])} mismatched, {len(res['missing'])} missing.",
+                details=res,
+                exit_code=2,
+            )
+        return (res, f"Lockfile OK: {len(res['matched'])} matched, {len(res['extra'])} extra.")
+
+    if cmd == "bundle":
+        if args.bd_cmd == "export":
+            res = export_enterprise_bundle(
+                ws,
+                profile_name=args.profile,
+                output_path=args.output,
+                include_policy=not args.no_policy,
+                include_reports=not args.no_reports,
+            )
+            return (res, f"Exported offline bundle ({res['skill_count']} skills, {res['size_bytes']} bytes): {res['bundle_path']}")
+        res = import_enterprise_bundle(
+            ws,
+            args.bundle_file,
+            overwrite_profiles=args.overwrite_profiles,
+            apply_policy=args.apply_policy,
+        )
+        return (res, f"Imported offline bundle: +{res['imported_count']} skills, {len(res['skipped'])} skipped, +{res['merged_profiles']} profiles.")
+
+    if cmd in ("web", "serve"):
+        from .web.server import run_web_server
+
+        run_web_server(
+            workspace_path=ws.root,
+            host=args.host,
+            port=args.port,
+            mode=args.mode,
+            admin_token=args.admin_token,
+            open_browser=not args.no_open,
+        )
+        return ({"stopped": True}, "Web workbench stopped.")
 
     raise SkillBunkerError(f"Unhandled command: {cmd}")
 
