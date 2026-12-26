@@ -18,7 +18,8 @@ if HAS_WEB_DEPS:
     from agent_skills_bunker.fs_utils import atomic_write_text
     from agent_skills_bunker.paths import GLOBAL_CONFIG_ENV, WorkspacePaths
     from agent_skills_bunker.services.init_service import init_workspace
-    from agent_skills_bunker.services.library_service import import_local, update_meta
+    from agent_skills_bunker.services.intake_service import import_local
+    from agent_skills_bunker.services.library_service import update_meta
     from agent_skills_bunker.web.app import create_app
 
 
@@ -57,7 +58,7 @@ class TestWebAPI(unittest.TestCase):
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
     def test_local_auth_csrf_editor_delete_and_trash(self) -> None:
-        app = create_app(self.ws_root, mode="local", session_token="local-secret-123")
+        app = create_app(self.ws_root, session_token="local-secret-123")
         client = TestClient(app)
 
         # Health is public
@@ -95,12 +96,10 @@ class TestWebAPI(unittest.TestCase):
         self.assertEqual(r_diff.status_code, 200)
         self.assertTrue(r_diff.json()["diff"]["has_changes"])
 
-        # Dry-run delete -> confirm delete -> restore from trash
-        r_dry = client.post("/api/v1/skills/risky-op/delete", json={})
-        self.assertEqual(r_dry.status_code, 200)
-        self.assertTrue(r_dry.json()["dry_run"])
-        r_del = client.post("/api/v1/skills/risky-op/delete", json={"confirm_name": "risky-op"})
+        # Delete (soft-delete to trash) -> restore from trash
+        r_del = client.post("/api/v1/skills/risky-op/delete", json={})
         self.assertEqual(r_del.status_code, 200)
+        self.assertFalse(r_del.json()["dry_run"])
         trash_id = r_del.json()["trash_id"]
         self.assertIsNotNone(trash_id)
         r_res = client.post(f"/api/v1/trash/{trash_id}/restore")
@@ -120,15 +119,24 @@ class TestWebAPI(unittest.TestCase):
         up_data = r_up.json()
         self.assertTrue(up_data.get("id") == "demo-zip-skill" or up_data.get("imported_count") == 1, up_data)
 
-        # Scan project + enterprise insights + lockfile
+        # Scan project + CI check + offline bundle export
         r_scan = client.post("/api/v1/scan-project", json={"project_dir": str(self.ws_root)})
         self.assertEqual(r_scan.status_code, 200)
-        r_ins = client.get("/api/v1/governance/insights")
-        self.assertEqual(r_ins.status_code, 200)
-        r_lk = client.post("/api/v1/lock/generate")
-        self.assertEqual(r_lk.status_code, 200)
-        r_ver = client.get("/api/v1/lock/verify")
-        self.assertTrue(r_ver.json()["ok"])
+        r_ci = client.post("/api/v1/ci-check")
+        self.assertEqual(r_ci.status_code, 200)
+        self.assertIn("passed", r_ci.json())
+        r_bd = client.post("/api/v1/bundle/export", json={"profile_name": "curated-all"})
+        self.assertEqual(r_bd.status_code, 200)
+
+        # Policy PUT accepts full GET payload including schema_version (422 bug fixed!)
+        pol = client.get("/api/v1/policy").json()
+        r_pol = client.put("/api/v1/policy", json=pol)
+        self.assertEqual(r_pol.status_code, 200)
+
+        # Unified /api/v1/intake/add endpoint works
+        r_add = client.post("/api/v1/intake/add?sync=true", json={"text": "# Hello\nSimple skill.", "name": "add-api-demo"})
+        self.assertEqual(r_add.status_code, 200)
+        self.assertEqual(r_add.json()["id"], "add-api-demo")
 
         # Async job endpoint returns 202
         r_job = client.post("/api/v1/skills/check-updates")
@@ -140,37 +148,6 @@ class TestWebAPI(unittest.TestCase):
                 break
             time.sleep(0.1)
         self.assertIn(jr["status"], ("succeeded", "failed"))
-
-    def test_team_mode_rbac_and_audit_actor(self) -> None:
-        app = create_app(self.ws_root, mode="team", admin_token="corp-admin-999")
-        client = TestClient(app)
-
-        # Member can browse and submit wishlist
-        self.assertEqual(client.get("/api/v1/skills").status_code, 200)
-        r_wish = client.post(
-            "/api/v1/wishlist",
-            json={"url": "https://github.com/example/skill", "note": "Need this for PM team"},
-            headers={"X-Bunker-Actor": "alice-pm"},
-        )
-        self.assertEqual(r_wish.status_code, 200)
-
-        # Member blocked from admin operations
-        r_deny = client.put("/api/v1/policy", json={"mode": "enterprise"}, headers={"X-Bunker-Actor": "alice-pm"})
-        self.assertEqual(r_deny.status_code, 403)
-        self.assertEqual(r_deny.json()["detail"]["code"], "ADMIN_REQUIRED")
-
-        # Admin succeeds with X-Bunker-Admin-Token and records actor in audit log
-        r_ok = client.put(
-            "/api/v1/policy",
-            json={"mode": "enterprise", "org_name": "Acme Corp"},
-            headers={"X-Bunker-Admin-Token": "corp-admin-999", "X-Bunker-Actor": "bob-lead"},
-        )
-        self.assertEqual(r_ok.status_code, 200)
-        self.assertEqual(r_ok.json()["org_name"], "Acme Corp")
-
-        logs = client.get("/api/v1/audit-log").json()["events"]
-        self.assertTrue(any(e["actor"] == "bob-lead" and e["action"] == "policy.update" for e in logs))
-        self.assertTrue(any(e["actor"] == "alice-pm" and e["action"] == "wishlist.add" for e in logs))
 
 
 if __name__ == "__main__":

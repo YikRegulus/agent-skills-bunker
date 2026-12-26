@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import difflib
 from pathlib import Path
+import shutil
 from typing import Any
+import uuid
 
 from ..frontmatter import parse_skill_md
 from ..fs_utils import (
@@ -203,9 +205,10 @@ def reset_custom(
     skill_id: str,
     *,
     confirm_name: str | None = None,
+    dry_run: bool = False,
     confirm: bool = False,
 ) -> dict[str, Any]:
-    """Conservatively move custom/ and base/ into vault/.trash/ (recoverable) and switch back to upstream."""
+    """Soft-delete custom/ and base/ together into a single vault/.trash/ entry and switch back to upstream."""
     meta = _load_meta_or_raise(ws, skill_id)
     up_dir = ws.skill_variant_dir(skill_id, "upstream")
     custom_dir = ws.skill_variant_dir(skill_id, "custom")
@@ -219,8 +222,7 @@ def reset_custom(
             f"确认名称不匹配：需要精确输入技能 ID `{skill_id}`，实际收到 `{confirm_name}`。未删除任何本地微调。"
         )
 
-    confirmed = bool(confirm) or (confirm_name == skill_id)
-    if not confirmed:
+    if dry_run:
         return {
             "id": skill_id,
             "dry_run": True,
@@ -229,35 +231,45 @@ def reset_custom(
             "custom_exists": custom_dir.exists(),
             "base_exists": base_dir.exists(),
             "custom_size_bytes": compute_path_size(custom_dir) if custom_dir.exists() else 0,
-            "hint": (
-                f"仅预览未删除。确认放弃本地微调并移入回收站（可随时 restore 恢复），请传入 `--confirm {skill_id}`。"
-            ),
+            "hint": f"仅预览未删除。执行 `reset-custom {skill_id}` 将移入回收站（可随时 restore 完整恢复 custom/ 与 base/）。",
         }
 
-    trashed_entries: list[dict[str, Any]] = []
+    trashed_ids: list[str] = []
     skill_root = ws.skill_dir(skill_id)
-    if custom_dir.exists():
-        trashed_entries.append(
-            move_to_trash(
-                ws.trash_dir,
-                custom_dir,
-                allowed_parent=skill_root,
-                action="reset-custom",
-                skill_id=skill_id,
-                metadata={"variant": "custom"},
-            )
+    if custom_dir.exists() or base_dir.exists():
+        stamp = __import__("datetime").datetime.now().strftime("%Y%m%d-%H%M%S")
+        trash_id = f"reset-custom-{slugify(skill_id)}-{stamp}-{uuid.uuid4().hex[:6]}"
+        entry_dir = ws.trash_dir / trash_id
+        payload_dir = entry_dir / "payload"
+        payload_dir.mkdir(parents=True, exist_ok=True)
+        size_bytes = 0
+        if custom_dir.exists():
+            size_bytes += compute_path_size(custom_dir)
+            shutil.copytree(custom_dir, payload_dir / "custom", symlinks=True)
+        if base_dir.exists():
+            size_bytes += compute_path_size(base_dir)
+            shutil.copytree(base_dir, payload_dir / "base", symlinks=True)
+        atomic_write_json(
+            entry_dir / "manifest.json",
+            {
+                "trash_id": trash_id,
+                "action": "reset-custom",
+                "skill_id": skill_id,
+                "original_path": str(custom_dir),
+                "is_file": False,
+                "file_name": "",
+                "was_link_mount": False,
+                "link_target": "",
+                "size_bytes": size_bytes,
+                "created_at": now_iso(),
+                "metadata": {"has_base": base_dir.exists(), "has_custom": custom_dir.exists()},
+            },
         )
-    if base_dir.exists():
-        trashed_entries.append(
-            move_to_trash(
-                ws.trash_dir,
-                base_dir,
-                allowed_parent=skill_root,
-                action="reset-base",
-                skill_id=skill_id,
-                metadata={"variant": "base"},
-            )
-        )
+        if custom_dir.exists():
+            remove_mount(custom_dir)
+        if base_dir.exists():
+            remove_mount(base_dir)
+        trashed_ids.append(trash_id)
 
     meta["has_custom"] = False
     meta["active_variant"] = "upstream"
@@ -273,12 +285,12 @@ def reset_custom(
         meta["description"] = fm.description
 
     _save_meta(ws, skill_id, meta)
-    rebuild_index(ws)
+    rebuild_index(ws, only_skill_id=skill_id)
     return {
         "id": skill_id,
         "dry_run": False,
         "reset": True,
         "active_variant": "upstream",
-        "trashed": [t["trash_id"] for t in trashed_entries],
-        "restore_hint": "如需找回刚重置的自定义副本，运行 `python skill_bunker.py trash list` 与 `trash restore <trash-id>`。",
+        "trashed": trashed_ids,
+        "restore_hint": "如需找回刚重置的自定义副本，运行 `trash list` 与 `trash restore <trash-id>`。",
     }

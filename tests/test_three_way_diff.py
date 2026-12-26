@@ -12,7 +12,8 @@ from agent_skills_bunker.fs_utils import atomic_write_text
 from agent_skills_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
 from agent_skills_bunker.services.customize_service import customize_skill, diff_skill, mark_merged, reset_custom
 from agent_skills_bunker.services.init_service import init_workspace
-from agent_skills_bunker.services.library_service import get_skill_detail, import_git, update_upstream
+from agent_skills_bunker.services.intake_service import import_git
+from agent_skills_bunker.services.library_service import get_skill_detail, update_upstream
 
 
 def _git(cwd: Path, *args: str) -> None:

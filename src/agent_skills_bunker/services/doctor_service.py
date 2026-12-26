@@ -8,6 +8,7 @@ from typing import Any
 from ..frontmatter import parse_skill_md
 from ..fs_utils import atomic_write_json, read_json
 from ..paths import WorkspacePaths, is_protected_meta_skill
+from ..templates import default_bunker_config, default_policy_config
 from .deploy_service import check_deployments
 from .index_service import load_all_metas, load_comparisons, rebuild_index
 from .library_service import _save_meta, inspect_variant_dir
@@ -49,6 +50,15 @@ def run_doctor(ws: WorkspacePaths, *, fix: bool = False) -> dict[str, Any]:
                     meta["metrics"][variant] = insp["metrics"]
                     meta["environment"][variant] = insp["environment"]
                     meta["security"][variant] = insp["security"]
+                    sec = meta.setdefault("security", {})
+                    rev_h = str((sec.get("reviewed_hashes") or {}).get(variant) or (sec.get("reviewed_hash") if variant == meta.get("active_variant") else "") or "")
+                    if sec.get("reviewed") and rev_h and rev_h != insp["dir_hash"]:
+                        sec["approval_stale"] = True
+                    gov = meta.get("governance") or {}
+                    app_h = str((gov.get("approved_hashes") or {}).get(variant) or (gov.get("approved_hash") if variant == meta.get("active_variant") else "") or "")
+                    if gov.get("approval_status") == "approved" and app_h and app_h != insp["dir_hash"]:
+                        gov["approval_stale"] = True
+                        meta["governance"] = gov
                     if variant == meta.get("active_variant") and (vdir / "SKILL.md").is_file():
                         fm = parse_skill_md(vdir / "SKILL.md")
                         if fm.description:
@@ -138,6 +148,7 @@ def run_doctor(ws: WorkspacePaths, *, fix: bool = False) -> dict[str, Any]:
             )
 
     # 3. Check missing deployment targets
+    source_missing_records = []
     for d in dep_report["deployments"]:
         if d["state"] in ("missing", "source_missing", "drifted"):
             issues.append(
@@ -148,6 +159,31 @@ def run_doctor(ws: WorkspacePaths, *, fix: bool = False) -> dict[str, Any]:
                     "message": f"Deployment `{d['skill_id']}` -> `{d['target_alias']}` is `{d['state']}` ({d['target_path']}).",
                 }
             )
+            if d["state"] == "source_missing":
+                source_missing_records.append((d["skill_id"], d["target_alias"], d["target_path"]))
+
+    if fix and source_missing_records:
+        missing_keys = set(source_missing_records)
+        deps_state = read_json(ws.deployments_json, {"deployments": []})
+        kept = [
+            d for d in (deps_state.get("deployments") or [])
+            if (d.get("skill_id"), d.get("target_alias"), d.get("target_path")) not in missing_keys
+        ]
+        atomic_write_json(ws.deployments_json, {"deployments": kept})
+        fixes.append(f"Removed {len(source_missing_records)} orphan deployment record(s) with missing source.")
+
+    # 4. Backfill missing default keys in bunker.json & policy.json
+    if fix:
+        for cfg_path, defaults_fn, label in (
+            (ws.bunker_config, default_bunker_config, "bunker.json"),
+            (ws.policy_config, default_policy_config, "policy.json"),
+        ):
+            cur = read_json(cfg_path, {})
+            defaults = defaults_fn()
+            added = [k for k in defaults if k not in cur]
+            if added:
+                atomic_write_json(cfg_path, {**defaults, **cur})
+                fixes.append(f"Backfilled missing key(s) in {label}: {', '.join(added)}.")
 
     if fix:
         rebuild_index(ws)

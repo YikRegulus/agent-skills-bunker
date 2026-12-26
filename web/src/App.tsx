@@ -4,21 +4,16 @@ import {
   Compass,
   Download,
   GitCompare,
-  KeyRound,
   Layers,
   Moon,
   RefreshCw,
   Shield,
   Sun,
-  UserCircle2,
-  X,
 } from "lucide-react";
 import {
   apiDownload,
   apiRequest,
-  getStoredActor,
-  setStoredActor,
-  setStoredAdminToken,
+  getErrorMessage,
   watchJob,
 } from "./api/client";
 import { Badge } from "./components/Badge";
@@ -35,7 +30,7 @@ type NavKey = "vault" | "intake" | "compare" | "recommend" | "deploy" | "ops";
 
 export const App: React.FC = () => {
   const [nav, setNav] = useState<NavKey>("vault");
-  const [dark, setDark] = useState(false);
+  const [dark, setDark] = useState(() => localStorage.getItem("skill-bunker-theme") === "dark");
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [skills, setSkills] = useState<SkillMeta[]>([]);
   const [categories, setCategories] = useState<CategoriesConfig | null>(null);
@@ -45,13 +40,9 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "error" } | null>(null);
   const [bootError, setBootError] = useState("");
 
-  // Team mode identity modal
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [actorInput, setActorInput] = useState(getStoredActor());
-  const [adminTokInput, setAdminTokInput] = useState("");
-
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
+    localStorage.setItem("skill-bunker-theme", dark ? "dark" : "light");
   }, [dark]);
 
   const notify = useCallback((msg: string, tone: "ok" | "error" = "ok") => {
@@ -85,8 +76,8 @@ export const App: React.FC = () => {
           window.history.replaceState({}, "", cleanUrl);
         }
         await loadData();
-      } catch (e: any) {
-        setBootError(e.message || "无法连接到 agent-skills-bunker 后端服务");
+      } catch (err) {
+        setBootError(getErrorMessage(err) || "无法连接到 agent-skills-bunker 后端服务");
       }
     };
     init();
@@ -100,7 +91,13 @@ export const App: React.FC = () => {
         (updated) => setJobs((prev) => prev.map((j) => (j.job_id === updated.job_id ? updated : j))),
         (done) => {
           if (done.status === "succeeded") {
-            notify(`任务完成：${done.label}`);
+            if (done.kind === "check_updates" && done.result) {
+              const cnt = done.result.updates_count || 0;
+              const ids = (done.result.updates || []).map((u: any) => u.id).join(", ");
+              notify(cnt > 0 ? `发现 ${cnt} 个上游更新：${ids}` : `已检查 ${done.result.checked_count || 0} 个技能，全部已是最新`);
+            } else {
+              notify(`任务完成：${done.label}`);
+            }
             loadData().catch(() => {});
           } else {
             notify(`任务失败：${done.error || done.label}`, "error");
@@ -111,12 +108,11 @@ export const App: React.FC = () => {
     [loadData, notify]
   );
 
-  const isAdmin = !session || session.role === "admin";
   const activeJobs = jobs.filter((j) => j.status === "queued" || j.status === "running");
 
   const navItems: { key: NavKey; label: string; icon: React.ReactNode }[] = [
     { key: "vault", label: "技能冷库", icon: <Boxes className="h-4 w-4" /> },
-    { key: "intake", label: "收录与中央源", icon: <Download className="h-4 w-4" /> },
+    { key: "intake", label: "收录中心", icon: <Download className="h-4 w-4" /> },
     { key: "compare", label: "同类横评", icon: <GitCompare className="h-4 w-4" /> },
     { key: "recommend", label: "推荐与配装", icon: <Compass className="h-4 w-4" /> },
     { key: "deploy", label: "Profile与分发", icon: <Layers className="h-4 w-4" /> },
@@ -147,10 +143,7 @@ export const App: React.FC = () => {
         <div className="border-b px-4 py-4" style={{ borderColor: "var(--border)" }}>
           <div className="text-[15px] font-bold tracking-tight">Agent Skills 调度台</div>
           <div className="mt-1 flex items-center gap-1.5 text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
-            <Badge tone={session?.mode === "team" ? "primary" : "neutral"}>
-              {session?.mode === "team" ? "企业团队模式" : "本机个人模式"}
-            </Badge>
-            <Badge tone={isAdmin ? "ok" : "warn"}>{isAdmin ? "管理员" : "只读成员"}</Badge>
+            <Badge tone="neutral">单机本地模式</Badge>
           </div>
         </div>
 
@@ -200,22 +193,13 @@ export const App: React.FC = () => {
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setAuthModalOpen(true)}
-              className="btn-ghost inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs"
+              onClick={() => apiDownload("/api/v1/backup", {}, "vault-backup.zip").then(() => notify("已下载无密钥备份 ZIP")).catch((e) => notify(e.message, "error"))}
+              className="btn-ghost inline-flex items-center gap-1 px-2.5 py-1.5 text-xs"
             >
-              {session?.mode === "team" ? <KeyRound className="h-3.5 w-3.5" /> : <UserCircle2 className="h-3.5 w-3.5" />}
-              <span>{actorInput || session?.actor || "身份"}</span>
+              <Download className="h-3.5 w-3.5" /> 备份
             </button>
-            {isAdmin && (
-              <button
-                onClick={() => apiDownload("/api/v1/backup", {}, "vault-backup.zip").then(() => notify("已下载无密钥备份 ZIP")).catch((e) => notify(e.message, "error"))}
-                className="btn-ghost inline-flex items-center gap-1 px-2.5 py-1.5 text-xs"
-              >
-                <Download className="h-3.5 w-3.5" /> 备份
-              </button>
-            )}
             <button
-              onClick={() => loadData().then(() => notify("已刷新数据"))}
+              onClick={() => loadData().then(() => notify("已刷新数据")).catch((err) => notify(getErrorMessage(err), "error"))}
               className="btn-ghost p-1.5"
               aria-label="刷新"
             >
@@ -236,42 +220,29 @@ export const App: React.FC = () => {
             <VaultView
               skills={skills}
               categories={categories}
-              isAdmin={isAdmin}
               onSelectSkill={setDetailSkillId}
               onCompareSelected={(ids) => {
                 setCompareIds(ids);
                 setNav("compare");
               }}
-              onAiTriage={async () => {
-                try {
-                  const job = await apiRequest("/api/v1/ai/triage", { method: "POST" });
-                  trackJob(job);
-                  notify("已提交 AI 快筛 Inbox 任务");
-                } catch (e: any) {
-                  notify(e.message, "error");
-                }
-              }}
-              onRefresh={loadData}
             />
           )}
           {nav === "intake" && (
-            <IntakeView categories={categories} isAdmin={isAdmin} onChanged={loadData} onTrackJob={trackJob} onNotify={notify} />
+            <IntakeView onChanged={loadData} onTrackJob={trackJob} onNotify={notify} />
           )}
           {nav === "compare" && (
             <CompareView
               skills={skills}
               initialSelected={compareIds}
-              isAdmin={isAdmin}
               onChanged={loadData}
-              onTrackJob={trackJob}
               onNotify={notify}
             />
           )}
           {nav === "recommend" && (
-            <RecommendView isAdmin={isAdmin} onSelectSkill={setDetailSkillId} onTrackJob={trackJob} onNotify={notify} />
+            <RecommendView onSelectSkill={setDetailSkillId} onNotify={notify} />
           )}
-          {nav === "deploy" && <DeployView isAdmin={isAdmin} onNotify={notify} />}
-          {nav === "ops" && <OpsView isAdmin={isAdmin} onChanged={loadData} onNotify={notify} />}
+          {nav === "deploy" && <DeployView onNotify={notify} />}
+          {nav === "ops" && <OpsView onChanged={loadData} onTrackJob={trackJob} onNotify={notify} />}
         </main>
       </div>
 
@@ -279,65 +250,17 @@ export const App: React.FC = () => {
         <SkillDetailDrawer
           skillId={detailSkillId}
           categories={categories}
-          isAdmin={isAdmin}
           onClose={() => setDetailSkillId(null)}
           onChanged={loadData}
           onNotify={notify}
         />
       )}
 
-      {/* Actor / Team Admin Token Modal */}
-      {authModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4">
-          <div className="panel w-full max-w-sm space-y-3 p-5 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold">操作人身份与权限</h3>
-              <button onClick={() => setAuthModalOpen(false)} aria-label="关闭"><X className="h-4 w-4" /></button>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium">操作人署名（写入审计日志）</label>
-              <input value={actorInput} onChange={(e) => setActorInput(e.target.value)} placeholder="如：zhangsan" className="field w-full px-3 py-1.5 text-sm" />
-            </div>
-            {session?.mode === "team" && (
-              <div>
-                <label className="mb-1 block text-xs font-medium">管理员口令（Admin Token，可选）</label>
-                <input
-                  type="password"
-                  value={adminTokInput}
-                  onChange={(e) => setAdminTokInput(e.target.value)}
-                  placeholder="解锁审批 / 策略 / 导入管理权限"
-                  className="field w-full px-3 py-1.5 text-sm"
-                />
-              </div>
-            )}
-            <div className="flex justify-end gap-2 pt-1">
-              <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => setAuthModalOpen(false)}>取消</button>
-              <button
-                className="btn-primary px-3 py-1.5 text-xs"
-                onClick={async () => {
-                  setStoredActor(actorInput);
-                  if (adminTokInput.trim()) {
-                    setStoredAdminToken(adminTokInput.trim());
-                    await apiRequest("/api/v1/auth/exchange", {
-                      method: "POST",
-                      body: JSON.stringify({ token: adminTokInput.trim() }),
-                    }).catch(() => {});
-                  }
-                  setAuthModalOpen(false);
-                  await loadData();
-                  notify("已更新身份设置");
-                }}
-              >
-                保存
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Toast */}
       {toast && (
         <div
+          role="status"
+          aria-live="polite"
           className="fixed right-5 bottom-5 z-50 rounded-lg border px-4 py-2.5 text-sm font-medium shadow-lg"
           style={{
             background: toast.tone === "error" ? "var(--danger)" : "#0f172a",

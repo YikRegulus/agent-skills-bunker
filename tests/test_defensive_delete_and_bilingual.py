@@ -36,19 +36,23 @@ from agent_skills_bunker.services.deploy_service import (
 )
 from agent_skills_bunker.services.index_service import rebuild_index
 from agent_skills_bunker.services.init_service import init_workspace
-from agent_skills_bunker.services.library_service import (
-    check_updates,
-    delete_skill,
-    empty_trash,
-    export_catalog_brief,
-    get_skill_detail,
+from agent_skills_bunker.services.intake_service import (
     import_local,
     import_npx,
     import_url,
     ingest_skills,
+)
+from agent_skills_bunker.services.library_service import (
+    check_updates,
+    export_catalog_brief,
+    get_skill_detail,
+    update_meta,
+)
+from agent_skills_bunker.services.trash_service import (
+    delete_skill,
+    empty_trash,
     restore_from_trash,
     trash_list,
-    update_meta,
 )
 from agent_skills_bunker.services.profile_service import create_profile, delete_profile, edit_profile, list_profiles
 from agent_skills_bunker.services.recommend_service import recommend_for_scenario
@@ -141,7 +145,7 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
     def test_defensive_delete_locks_trash_restore_and_empty(self) -> None:
         # 1. Protected bunker-* meta-skill cannot be deleted
         with self.assertRaises(SkillBunkerError):
-            delete_skill(self.ws, "bunker-bootstrap", confirm_name="bunker-bootstrap", force_unlock=True)
+            delete_skill(self.ws, "bunker-intake", confirm_name="bunker-intake", force_unlock=True)
 
         sid = self._add_local_skill("alpha-note", "Organize personal study notes.")
         partner = self._add_local_skill("beta-summary", "Summarize books cleanly.")
@@ -153,8 +157,8 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         target_add(self.ws, "ext-proj", [str(ext_dir)], mode="copy", scope="project")
         deploy_skill(self.ws, sid, "ext-proj")
 
-        # 2. Dry-run preview touches nothing and lists all 3 locks (pinned, custom, deployed)
-        prev = delete_skill(self.ws, sid)
+        # 2. Explicit dry-run preview touches nothing and lists all 3 locks (pinned, custom, deployed)
+        prev = delete_skill(self.ws, sid, dry_run=True)
         self.assertTrue(prev["dry_run"])
         self.assertFalse(prev["deleted"])
         self.assertEqual(len(prev["blockers"]), 3)
@@ -165,9 +169,9 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
             delete_skill(self.ws, sid, confirm_name="wrong-id", force_unlock=True)
         self.assertTrue(self.ws.skill_dir(sid).is_dir())
 
-        # 4. Exact confirm without force_unlock is blocked by high-value locks
+        # 4. Exact confirm with purge=True without force_unlock is blocked by high-value locks
         with self.assertRaises(SkillBunkerError):
-            delete_skill(self.ws, sid, confirm_name=sid, force_unlock=False)
+            delete_skill(self.ws, sid, confirm_name=sid, purge=True, force_unlock=False)
         self.assertTrue(self.ws.skill_dir(sid).is_dir())
 
         # 5. Confirmed soft-delete with force_unlock moves to vault/.trash/, NEVER deletes external copy!
@@ -187,13 +191,13 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         self.assertTrue(self.ws.skill_dir(sid).is_dir())
         self.assertIn(sid, get_skill_detail(self.ws, partner)["meta"]["curation"]["pairs_with"])
 
-        # 7. reset_custom dry-run + exact confirm -> soft-deleted to trash + restorable
-        rc_prev = reset_custom(self.ws, sid)
+        # 7. reset_custom explicit dry-run + wrong confirm rejected + soft-deleted to trash + restorable
+        rc_prev = reset_custom(self.ws, sid, dry_run=True)
         self.assertTrue(rc_prev["dry_run"])
         self.assertTrue(self.ws.skill_variant_dir(sid, "custom").is_dir())
         with self.assertRaises(SkillBunkerError):
             reset_custom(self.ws, sid, confirm_name="nope")
-        rc = reset_custom(self.ws, sid, confirm_name=sid)
+        rc = reset_custom(self.ws, sid)
         self.assertTrue(rc["reset"])
         self.assertFalse(self.ws.skill_variant_dir(sid, "custom").exists())
         custom_trash_id = [tid for tid in rc["trashed"] if tid.startswith("reset-custom-")][0]
@@ -202,6 +206,8 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         self.assertEqual(get_skill_detail(self.ws, sid)["meta"]["active_variant"], "custom")
 
         # 8. empty_trash dry-run + wrong token rejected + exact EMPTY-TRASH succeeds
+        # Trash is empty after restoring delete & combined reset-custom entries; soft-delete partner to test empty_trash.
+        delete_skill(self.ws, partner)
         et_prev = empty_trash(self.ws)
         self.assertTrue(et_prev["dry_run"])
         self.assertGreaterEqual(et_prev["count"], 1)
@@ -277,10 +283,12 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
     def test_self_healing_targets_multipath_pullback_dirty_reindex_and_profile_crud(self) -> None:
         sid = self._add_local_skill("proj-helper", "Help with project builds.")
 
-        # Self-healing targets: delete targets.local.json (like fresh backup restore) -> target_list/deploy works
+        # Direct project-path deploy auto-registers target even if targets.local.json is missing
         self.ws.targets_local.unlink()
         self.assertFalse(self.ws.targets_local.exists())
-        deploy_skill(self.ws, sid, "global-agents")
+        auto_proj = self.tmp_dir / "auto_proj"
+        auto_proj.mkdir()
+        deploy_skill(self.ws, sid, str(auto_proj))
         self.assertTrue(self.ws.targets_local.is_file())
 
         # Multi-path pull-back: edit ONLY path #2 -> pull_back automatically detects path #2!
@@ -304,16 +312,15 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         self.assertTrue(pb_done["applied"])
         self.assertIn("Extra B rule.", (p1 / sid / "SKILL.md").read_text(encoding="utf-8"))
 
-        # Dirty-hash auto refresh on rebuild_index() + embedded Markdown in dashboard.html (not in catalog.json)
+        # Dirty-hash auto refresh on rebuild_index() keeps catalog.json lean (no skill_md_preview)
         custom_md = self.ws.skill_variant_dir(sid, "custom") / "SKILL.md"
         atomic_write_text(custom_md, "---\nname: proj-helper\ndescription: Brand new fresh description\n---\n\nUniqueMarkerXYZ\n")
         rebuild_index(self.ws)
         self.assertEqual(get_skill_detail(self.ws, sid)["meta"]["description"], "Brand new fresh description")
         cat_json = read_json(self.ws.catalog_json)
         self.assertNotIn("skill_md_preview", cat_json["skills"][0])
-        dash_html = self.ws.dashboard_html.read_text(encoding="utf-8")
-        self.assertIn("UniqueMarkerXYZ", dash_html)
-        self.assertIn("数据更新后按 F5 刷新", dash_html)
+        self.assertIn("Brand new fresh description", ws_cat := self.ws.catalog_json.read_text(encoding="utf-8"))
+        self.assertIn(sid, ws_cat)
 
         # Profile CRUD (create, edit, builtin lock, exact confirm delete with trash snapshot)
         cp = create_profile(self.ws, "my-app-core", description="Core stack", include=[sid])
@@ -322,16 +329,16 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         self.assertEqual(ep["resolved_skill_count"], 0)
         with self.assertRaises(SkillBunkerError):
             delete_profile(self.ws, "curated-all", confirm_name="curated-all")
-        dp_prev = delete_profile(self.ws, "my-app-core")
+        dp_prev = delete_profile(self.ws, "my-app-core", dry_run=True)
         self.assertTrue(dp_prev["dry_run"])
-        dp = delete_profile(self.ws, "my-app-core", confirm_name="my-app-core")
+        dp = delete_profile(self.ws, "my-app-core")
         self.assertTrue(dp["deleted"])
         self.assertTrue(dp["backup_trash_id"])
         self.assertNotIn("my-app-core", [p["name"] for p in list_profiles(self.ws)])
 
     def test_intake_fixes_npx_github_blob_full_dir_zero_git_updates_and_moved_workspace(self) -> None:
         # 1. Missing npx raises clear Chinese guidance instead of FileNotFoundError
-        with patch("agent_skills_bunker.services.library_service.shutil.which", return_value=None):
+        with patch("agent_skills_bunker.services.intake_service.shutil.which", return_value=None):
             with self.assertRaises(SkillBunkerError) as ctx:
                 import_npx(self.ws, "vercel-labs/agent-skills@react")
         self.assertIn("Node.js", ctx.exception.message)
@@ -353,7 +360,7 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         try:
             os.environ["SKILL_BUNKER_GITHUB_ARCHIVE_BASE"] = f"http://127.0.0.1:{port}"
             os.environ["SKILL_BUNKER_GITHUB_API_BASE"] = f"http://127.0.0.1:{port}"
-            with patch("agent_skills_bunker.services.library_service.shutil.which", return_value=None):
+            with patch("agent_skills_bunker.services.intake_service.shutil.which", return_value=None):
                 res = import_url(self.ws, "https://github.com/acme/tools/blob/dev/skills/my-tool/SKILL.md")
                 self.assertEqual(res["imported_count"], 1)
                 sid = res["imported"][0]["id"]
@@ -446,12 +453,11 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         self.assertEqual(len(cols), 1)
         self.assertEqual(cols[0]["match_channel"], "normalized_intent")
 
-        # Comparison report also embeds content into dashboard.html
+        # Comparison report is indexed in catalog.json
         cmp_res = compare_skills(self.ws, [en_id, zh_id], save_slug="weekly-bilingual")
         self.assertGreater(cmp_res["pairwise"][0]["intent_similarity"], 0.25)
-        dash_html = self.ws.dashboard_html.read_text(encoding="utf-8")
-        self.assertIn("openComparison", dash_html)
-        self.assertIn("weekly-bilingual", dash_html)
+        cat_text = self.ws.catalog_json.read_text(encoding="utf-8")
+        self.assertIn("weekly-bilingual", cat_text)
 
         # 4. Dual-track bilingual recommend (--alt-query) recalls pure unanalyzed EN inbox skill & blocks avoid_when
         raw_en = self._add_local_skill(
@@ -511,10 +517,10 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         self.assertIn("cross-border analytics", scanned["readme_excerpt"])
         self.assertEqual(len(scanned["recommended_skill_paths"]), 2)  # .agents/skills + .claude/skills
 
-        # 2. Manual target_add on a project root warns user to use target add-project instead
+        # 2. Manual target_add on a project root warns user to pass the root cleanly
         warn_res = target_add(self.ws, "raw-root-test", [str(proj)], scope="project")
         self.assertTrue(warn_res.get("warnings"))
-        self.assertIn("target add-project", warn_res["warnings"][0])
+        self.assertIn("target add raw-root-test", warn_res["warnings"][0])
 
         # 3. target_add_project auto-maps .agents/skills + .claude/skills and returns Git & ingest hints
         reg = target_add_project(self.ws, "my-saas", proj)
@@ -523,12 +529,12 @@ class TestDefensiveDeleteAndBilingual(unittest.TestCase):
         self.assertTrue(any(p.endswith(os.path.join(".claude", "skills")) for p in reg["config"]["paths"]))
         self.assertEqual(len(reg["hints"]), 2)
 
-        # 4. Deploy a skill to my-saas and verify dashboard renders clickable filterByTarget badge
+        # 4. Deploy a skill to my-saas and verify catalog.json records deployed_targets
         sid = self._add_local_skill("saas-helper", "Help with SaaS dashboards.")
         deploy_skill(self.ws, sid, "my-saas", local_only=True)
-        dash_html = self.ws.dashboard_html.read_text(encoding="utf-8")
-        self.assertIn("filterByTarget(", dash_html)
-        self.assertIn("my-saas", dash_html)
+        cat_data = read_json(self.ws.catalog_json)
+        deployed_map = {s["id"]: s.get("deployed_targets", []) for s in cat_data["skills"]}
+        self.assertIn("my-saas", deployed_map.get(sid, []))
 
 
 if __name__ == "__main__":

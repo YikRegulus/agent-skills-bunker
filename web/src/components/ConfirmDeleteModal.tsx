@@ -27,15 +27,23 @@ export const ConfirmDeleteModal: React.FC<Props> = ({
     if (open) {
       setTyped("");
       setForceUnlock(false);
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") onClose();
+      };
+      window.addEventListener("keydown", onKey);
+      return () => window.removeEventListener("keydown", onKey);
     }
-  }, [open]);
+  }, [open, onClose]);
 
   if (!open) return null;
   const blockers: string[] = preview?.blockers || [];
   const canConfirm = typed.trim() === targetName && (blockers.length === 0 || forceUnlock);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
       <div className="panel w-full max-w-lg p-5 shadow-xl" role="dialog" aria-modal="true">
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2 font-semibold" style={{ color: "var(--danger)" }}>

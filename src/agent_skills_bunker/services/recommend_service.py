@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..analyzer import compute_budget, detect_collisions, extract_terms
 from ..auditor import check_local_cli_availability
 from ..fs_utils import read_json
+from ..models import active_variant_section
 from ..paths import WorkspacePaths
 from ..templates import default_bunker_config
 from .index_service import load_all_metas, load_comparisons
@@ -29,38 +31,25 @@ EVAL_LEVEL_WEIGHT = {
 }
 
 
-def _read_analysis_excerpt(ws: WorkspacePaths, skill_id: str) -> str:
-    p = ws.skill_reports_dir(skill_id) / "analysis.md"
-    if not p.is_file():
-        return ""
-    try:
-        return p.read_text(encoding="utf-8", errors="replace")[:2500]
-    except OSError:
-        return ""
-
-
 def _compute_single_track_relevance(
     meta: dict[str, Any],
     q_lower: str,
     q_terms: set[str],
     hv_terms: set[str],
     desc_terms: set[str],
-    an_terms: set[str],
 ) -> tuple[float, set[str]]:
     if not q_lower and not q_terms:
         return (0.0, set())
     app = meta.get("applicability") or {}
     hv_overlap = q_terms & hv_terms
     desc_overlap = (q_terms & desc_terms) - hv_overlap
-    an_overlap = (q_terms & an_terms) - hv_overlap - desc_overlap
 
-    rel = len(hv_overlap) * 2.2 + len(desc_overlap) * 1.2 + len(an_overlap) * 0.4
-    # Direct substring boost for short phrases / Chinese terms
+    rel = len(hv_overlap) * 2.2 + len(desc_overlap) * 1.2
     for phrase in (app.get("use_when") or []) + (meta.get("tags") or []):
         p_low = phrase.lower().strip()
         if len(p_low) >= 2 and p_low in q_lower:
             rel += 2.5
-    return (rel, hv_overlap | desc_overlap | an_overlap)
+    return (rel, hv_overlap | desc_overlap)
 
 
 def _score_skill_for_query(
@@ -79,15 +68,17 @@ def _score_skill_for_query(
     alt_lower = (alt_query or "").lower()
     alt_t = alt_terms or set()
 
-    # Negative filter: avoid_when checked against BOTH original and translated queries
+    # Negative filter: avoid_when matched by substring or high token overlap
     avoid_hits: list[str] = []
     for av in app.get("avoid_when") or []:
-        av_low = av.lower()
-        av_terms = extract_terms(av)
-        orig_hit = av_low in q_lower or (av_terms and len(av_terms & query_terms) >= max(2, int(len(av_terms) * 0.6)))
+        av_low = av.lower().strip()
+        if not av_low:
+            continue
+        av_terms = extract_terms(av_low)
+        orig_hit = av_low in q_lower or (len(av_terms) >= 3 and len(av_terms & query_terms) >= max(3, int(len(av_terms) * 0.75)))
         alt_hit = bool(
             alt_lower
-            and (av_low in alt_lower or (av_terms and len(av_terms & alt_t) >= max(2, int(len(av_terms) * 0.6))))
+            and (av_low in alt_lower or (len(av_terms) >= 3 and len(av_terms & alt_t) >= max(3, int(len(av_terms) * 0.75))))
         )
         if orig_hit or alt_hit:
             avoid_hits.append(av)
@@ -98,12 +89,14 @@ def _score_skill_for_query(
         if stages and stage.lower() not in stages:
             return {"score": 0.0, "avoid_hits": avoid_hits, "matched_terms": []}
     if stack:
-        stacks = [s.lower() for s in (app.get("tech_stack") or [])]
-        hay_stack = f"{meta.get('name', '')} {meta.get('description', '')} {' '.join(meta.get('tags', []))}".lower()
-        if stack.lower() not in stacks and stack.lower() not in hay_stack:
-            return {"score": 0.0, "avoid_hits": avoid_hits, "matched_terms": []}
+        wanted_stacks = [s.strip().lower() for s in re.split(r"[\s,]+", stack) if s.strip()]
+        if wanted_stacks:
+            stacks = [s.lower() for s in (app.get("tech_stack") or [])]
+            hay_stack = f"{meta.get('name', '')} {meta.get('description', '')} {' '.join(meta.get('tags', []))}".lower()
+            if not any(w in stacks or w in hay_stack for w in wanted_stacks):
+                return {"score": 0.0, "avoid_hits": avoid_hits, "matched_terms": []}
 
-    # Weighted field matching
+    # Weighted field matching (only real metadata/description; excludes boilerplate analysis.md)
     use_when_text = " ".join(app.get("use_when") or [])
     high_value_text = " ".join(
         [
@@ -115,27 +108,20 @@ def _score_skill_for_query(
             meta.get("category", "").replace("/", " "),
         ]
     )
-    desc_text = meta.get("description", "")
-    analysis_text = _read_analysis_excerpt(ws, meta["id"])
-
     hv_terms = extract_terms(high_value_text)
-    desc_terms = extract_terms(desc_text)
-    an_terms = extract_terms(analysis_text)
+    desc_terms = extract_terms(meta.get("description", ""))
 
-    rel_orig, matched_orig = _compute_single_track_relevance(meta, q_lower, query_terms, hv_terms, desc_terms, an_terms)
-    rel_alt, matched_alt = _compute_single_track_relevance(meta, alt_lower, alt_t, hv_terms, desc_terms, an_terms)
+    rel_orig, matched_orig = _compute_single_track_relevance(meta, q_lower, query_terms, hv_terms, desc_terms)
+    rel_alt, matched_alt = _compute_single_track_relevance(meta, alt_lower, alt_t, hv_terms, desc_terms)
 
-    # Fair dual-track scoring: prevents already-translated bilingual skills from unfairly doubling score over pure EN/ZH skills
     base_rel = max(rel_orig, rel_alt) + 0.15 * min(rel_orig, rel_alt)
-
     if base_rel <= 0.0:
         return {"score": 0.0, "avoid_hits": avoid_hits, "matched_terms": []}
 
     status = meta.get("status", "inbox")
     eval_level = meta.get("eval_level", "L0")
     overall = (meta.get("rating") or {}).get("overall")
-    v = meta.get("active_variant", "upstream")
-    sec = (meta.get("security") or {}).get(v) or (meta.get("security") or {}).get("upstream") or {}
+    sec = active_variant_section(meta, "security")
     risk = sec.get("risk_level", "low")
     reviewed = bool((meta.get("security") or {}).get("reviewed", False))
 
@@ -143,11 +129,9 @@ def _score_skill_for_query(
     eval_w = EVAL_LEVEL_WEIGHT.get(eval_level, 0.85)
     quality_w = (0.7 + 0.12 * float(overall)) if overall is not None else 1.0
     safety_w = 0.45 if (risk == "high" and not reviewed) else (0.9 if risk == "medium" else 1.0)
-    avoid_penalty = 0.05 if avoid_hits else 1.0
 
-    final_score = round(base_rel * status_w * eval_w * quality_w * safety_w * avoid_penalty, 3)
-    matched_terms = sorted(matched_orig | matched_alt)[:12]
-    return {"score": final_score, "avoid_hits": avoid_hits, "matched_terms": matched_terms}
+    final_score = round(base_rel * status_w * eval_w * quality_w * safety_w, 3)
+    return {"score": final_score, "avoid_hits": avoid_hits, "matched_terms": sorted(matched_orig | matched_alt)[:12]}
 
 
 def recommend_for_scenario(
@@ -202,8 +186,8 @@ def recommend_for_scenario(
 
     def _format_rec(score: float, m: dict[str, Any], scored: dict[str, Any]) -> dict[str, Any]:
         v = m.get("active_variant", "upstream")
-        sec = (m.get("security") or {}).get(v) or (m.get("security") or {}).get("upstream") or {}
-        metrics = (m.get("metrics") or {}).get(v) or (m.get("metrics") or {}).get("upstream") or {}
+        sec = active_variant_section(m, "security")
+        metrics = active_variant_section(m, "metrics")
         curation = m.get("curation") or {}
         return {
             "id": m["id"],
@@ -240,8 +224,7 @@ def recommend_for_scenario(
     )
     cli_tools: set[str] = set()
     for m in bundle_metas:
-        v = m.get("active_variant", "upstream")
-        env = (m.get("environment") or {}).get(v) or (m.get("environment") or {}).get("upstream") or {}
+        env = active_variant_section(m, "environment")
         cli_tools.update(env.get("detected_cli_tools") or [])
     cli_status = check_local_cli_availability(sorted(cli_tools))
 

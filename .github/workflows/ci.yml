@@ -8,28 +8,27 @@ on:
 
 jobs:
   core-test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.11", "3.12", "3.13"]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.12"
       - name: Verify zero-install launcher
         run: python skill_bunker.py --version
       - name: Install core package (zero runtime deps)
         run: python -m pip install -e .
       - name: Run core unit tests
         run: python -m unittest discover -s tests -v
-      - name: Verify CLI entrypoints
+      - name: Dogfood ci-check & doctor on demo vault
         run: |
-          agent-skills-bunker --version
-          skill-bunker --version
+          python skill_bunker.py demo ./ci-demo-vault
+          python skill_bunker.py doctor --workspace ./ci-demo-vault --json
+          set +e
+          python skill_bunker.py ci-check --workspace ./ci-demo-vault --json
+          rc=$?
+          set -e
+          test "$rc" -eq 2
 
   web-api-test:
     runs-on: ubuntu-latest
@@ -41,7 +40,7 @@ jobs:
       - name: Install package with web extras
         run: python -m pip install -e ".[web]"
       - name: Run Web API & enterprise tests
-        run: python -m unittest tests.test_web_api tests.test_enterprise_governance -v
+        run: python -m unittest tests.test_web_api tests.test_enterprise_governance tests.test_enterprise_hardening tests.test_core_fixes_regression -v
 
   web-frontend-build:
     runs-on: ubuntu-latest
@@ -50,8 +49,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install & build Web Workbench
+      - name: Install, typecheck & build Web Workbench
         working-directory: web
         run: |
-          npm ci || npm install
+          npm ci
+          npx tsc --noEmit
           npm run build

@@ -11,7 +11,8 @@ from agent_skills_bunker.fs_utils import atomic_write_text, read_json
 from agent_skills_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
 from agent_skills_bunker.services.compare_service import compare_skills, list_comparisons, supersede_skill
 from agent_skills_bunker.services.init_service import init_workspace
-from agent_skills_bunker.services.library_service import get_skill_detail, import_local, update_meta
+from agent_skills_bunker.services.intake_service import import_local
+from agent_skills_bunker.services.library_service import get_skill_detail, update_meta
 from agent_skills_bunker.services.recommend_service import recommend_for_scenario
 
 
@@ -50,9 +51,8 @@ class TestCompareAndRecommend(unittest.TestCase):
         self._add("react-perf-old", "Optimize React rendering performance and Next.js loading speed.")
         self._add("vue-ui-guide", "Design Vue 3 components and Pinia state management.")
 
-        # Verify eval_cases.json template created automatically
-        ec = read_json(self.ws.skill_reports_dir("react-perf-pro") / "eval_cases.json")
-        self.assertEqual(ec["skill_id"], "react-perf-pro")
+        # Verify empty reports/ directory is NOT polluted with boilerplate eval_cases.json
+        self.assertFalse((self.ws.skill_reports_dir("react-perf-pro") / "eval_cases.json").exists())
 
         update_meta(
             self.ws,

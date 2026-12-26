@@ -1,4 +1,4 @@
-"""Skills CRUD, governance, security audit/review, activation, deletion, and trigger eval routes."""
+"""Skills CRUD, governance, security audit/review, activation, and deletion routes."""
 
 from __future__ import annotations
 
@@ -8,10 +8,8 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
 from ...fs_utils import read_json
-from ...paths import WorkspacePaths
 from ...services.activate_service import activate_skill, deactivate_skill, list_active
 from ...services.governance_service import (
-    eval_skill_triggers,
     evaluate_skill_policy,
     record_audit_event,
     update_governance,
@@ -20,14 +18,13 @@ from ...services.index_service import rebuild_index
 from ...services.library_service import (
     audit_skill,
     check_updates,
-    delete_skill,
     get_skill_detail,
     list_skills,
-    prune_rejected,
     review_risk,
     update_meta,
     update_upstream,
 )
+from ...services.trash_service import delete_skill
 from ..schemas import (
     ActivateRequest,
     DeleteConfirmRequest,
@@ -35,13 +32,9 @@ from ..schemas import (
     RiskReviewRequest,
     SkillMetaPatchRequest,
 )
-from ..security import AdminDep, IdentityDep
+from ..security import AdminDep, IdentityDep, get_ws as _ws
 
 router = APIRouter(prefix="/api/v1", tags=["skills"])
-
-
-def _ws(request: Request) -> WorkspacePaths:
-    return request.app.state.workspace
 
 
 @router.get("/skills")
@@ -57,7 +50,7 @@ def get_skills(
 ) -> dict[str, Any]:
     ws = _ws(request)
     if not ws.catalog_json.is_file():
-        rebuild_index(ws, generate_dashboard=False)
+        rebuild_index(ws)
     catalog = read_json(ws.catalog_json, {"skills": []}) or {"skills": []}
     items = list_skills(
         ws,
@@ -73,15 +66,12 @@ def get_skills(
     enriched = []
     for m in items:
         cat_item = by_id.get(m["id"], {})
-        pol = evaluate_skill_policy(ws, m)
         enriched.append(
             {
                 **m,
                 "is_active": m["id"] in active_ids,
                 "deployed_targets": cat_item.get("deployed_targets", []),
                 "category_label": cat_item.get("category_label", m.get("category", "")),
-                "policy_compliant": pol["compliant"],
-                "policy_violations": pol["violations"],
             }
         )
     return {"count": len(enriched), "skills": enriched}
@@ -94,9 +84,7 @@ def get_active(request: Request, _: IdentityDep) -> dict[str, Any]:
 
 @router.post("/active/deactivate-all")
 def deactivate_all(request: Request, identity: AdminDep) -> dict[str, Any]:
-    res = deactivate_skill(_ws(request), all_skills=True)
-    record_audit_event(_ws(request), "skill.deactivate_all", actor=identity.actor, target="*")
-    return res
+    return deactivate_skill(_ws(request), all_skills=True, actor=identity.actor)
 
 
 @router.get("/skills/{skill_id}")
@@ -142,7 +130,6 @@ def patch_skill_governance(
         owner=body.owner,
         department=body.department,
         roles=body.roles,
-        visibility=body.visibility,
         approval_status=body.approval_status,
         reviewer=identity.actor,
         review_note=body.review_note,
@@ -154,7 +141,7 @@ def patch_skill_governance(
 def run_audit(
     skill_id: str,
     request: Request,
-    _: IdentityDep,
+    _: AdminDep,
     variant: str | None = None,
 ) -> dict[str, Any]:
     return audit_skill(_ws(request), skill_id, variant=variant)
@@ -164,64 +151,38 @@ def run_audit(
 def submit_risk_review(
     skill_id: str, body: RiskReviewRequest, request: Request, identity: AdminDep
 ) -> dict[str, Any]:
-    ws = _ws(request)
-    res = review_risk(ws, skill_id, approved=body.approved, note=body.note, reviewer=identity.actor)
-    record_audit_event(
-        ws,
-        "skill.risk_review",
-        actor=identity.actor,
-        target=skill_id,
-        details={"approved": body.approved, "note": body.note},
-    )
-    return res
+    return review_risk(_ws(request), skill_id, approved=body.approved, note=body.note, reviewer=identity.actor)
 
 
 @router.post("/skills/{skill_id}/activate")
 def activate(skill_id: str, body: ActivateRequest, request: Request, identity: AdminDep) -> dict[str, Any]:
-    ws = _ws(request)
-    res = activate_skill(
-        ws,
+    return activate_skill(
+        _ws(request),
         skill_id,
         variant=body.variant,
         mode=body.mode,
         allow_high_risk=body.allow_high_risk,
+        actor=identity.actor,
     )
-    record_audit_event(ws, "skill.activate", actor=identity.actor, target=skill_id, details={"variant": res["variant"]})
-    return res
 
 
 @router.post("/skills/{skill_id}/deactivate")
 def deactivate(skill_id: str, request: Request, identity: AdminDep) -> dict[str, Any]:
-    ws = _ws(request)
-    res = deactivate_skill(ws, skill_id)
-    record_audit_event(ws, "skill.deactivate", actor=identity.actor, target=skill_id)
-    return res
+    return deactivate_skill(_ws(request), skill_id, actor=identity.actor)
 
 
 @router.post("/skills/{skill_id}/delete")
 def delete_skill_route(
     skill_id: str, body: DeleteConfirmRequest, request: Request, identity: AdminDep
 ) -> dict[str, Any]:
-    ws = _ws(request)
-    res = delete_skill(
-        ws,
+    return delete_skill(
+        _ws(request),
         skill_id,
         confirm_name=body.confirm_name,
         force_unlock=body.force_unlock,
         purge=body.purge,
+        actor=identity.actor,
     )
-    if not res.get("dry_run"):
-        record_audit_event(ws, "skill.delete", actor=identity.actor, target=skill_id, details={"purge": body.purge})
-    return res
-
-
-@router.post("/skills/prune-rejected")
-def prune_rejected_route(request: Request, identity: AdminDep, dry_run: bool = True) -> dict[str, Any]:
-    ws = _ws(request)
-    res = prune_rejected(ws, dry_run=dry_run)
-    if not dry_run:
-        record_audit_event(ws, "skill.prune_rejected", actor=identity.actor, target="*")
-    return res
 
 
 @router.post("/skills/check-updates")
@@ -243,13 +204,3 @@ def update_skill_route(skill_id: str, request: Request, identity: AdminDep) -> d
     res = update_upstream(ws, skill_id)
     record_audit_event(ws, "skill.update_upstream", actor=identity.actor, target=skill_id)
     return res
-
-
-@router.get("/skills/{skill_id}/eval-triggers")
-def eval_triggers_single(skill_id: str, request: Request, _: IdentityDep) -> dict[str, Any]:
-    return eval_skill_triggers(_ws(request), skill_id=skill_id)
-
-
-@router.post("/eval-triggers")
-def eval_triggers_all(request: Request, _: IdentityDep) -> dict[str, Any]:
-    return eval_skill_triggers(_ws(request))

@@ -2,19 +2,32 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import stat
 import subprocess
 import sys
-from typing import Any
+import tempfile
+import threading
+from typing import Any, Iterator
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
+import zipfile
 
 from .models import SkillBunkerError, now_iso, slugify
+
+_THREAD_LOCKS_GUARD = threading.Lock()
+_THREAD_LOCKS: dict[str, threading.RLock] = {}
+_LOCK_DEPTH = threading.local()
 
 IGNORE_DIR_NAMES = {".git", "__pycache__", ".venv", "node_modules", ".pytest_cache"}
 IGNORE_FILE_NAMES = {".DS_Store", "Thumbs.db"}
@@ -28,9 +41,25 @@ TEXT_EXTENSIONS = {
 
 def atomic_write_text(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(content, encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=str(path.parent),
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(content)
+            fh.flush()
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
 
 
 def atomic_write_json(path: Path, data: Any) -> None:
@@ -42,9 +71,213 @@ def read_json(path: Path, default: Any = None) -> Any:
     if not path.exists():
         return default
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return default if data is None and default is not None else data
     except (OSError, json.JSONDecodeError):
         return default
+
+
+def read_json_strict(path: Path, default: Any = None) -> Any:
+    """Read JSON file strictly: return `default` ONLY when missing; raise SkillBunkerError on corruption or I/O error."""
+    if not path.exists():
+        return default
+    try:
+        raw = path.read_text(encoding="utf-8")
+        return json.loads(raw)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SkillBunkerError(
+            f"配置文件读取或 JSON 解析失败（已拒绝静默降级以防安全策略失效）：{path} ({exc})"
+        ) from exc
+
+
+def _get_thread_lock(key: str) -> threading.RLock:
+    with _THREAD_LOCKS_GUARD:
+        lock = _THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _THREAD_LOCKS[key] = lock
+        return lock
+
+
+@contextmanager
+def workspace_lock(ws_root: Path, name: str = "vault") -> Iterator[None]:
+    """Reentrant cross-thread and cross-process advisory lock inside `<ws_root>/.skill-bunker/.<name>.lock`."""
+    state_dir = ws_root.resolve() / ".skill-bunker"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    lock_file = state_dir / f".{name}.lock"
+    key = str(lock_file)
+    tlock = _get_thread_lock(key)
+    depths: dict[str, int] = getattr(_LOCK_DEPTH, "map", None) or {}
+    _LOCK_DEPTH.map = depths
+
+    with tlock:
+        depth = depths.get(key, 0)
+        if depth > 0:
+            depths[key] = depth + 1
+            try:
+                yield
+            finally:
+                depths[key] = depth
+            return
+
+        depths[key] = 1
+        fh = open(lock_file, "a+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                fh.seek(0, os.SEEK_END)
+                if fh.tell() == 0:
+                    fh.write(b"\n")
+                    fh.flush()
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                try:
+                    yield
+                finally:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            fh.close()
+            depths[key] = 0
+
+
+def safe_extract_zip(
+    zf: zipfile.ZipFile,
+    dest: Path,
+    *,
+    max_files: int = 2000,
+    max_total_bytes: int = 100 * 1024 * 1024,
+) -> Path:
+    """Safely extract a ZIP archive blocking Zip Slip, symlink entries, and Zip Bombs."""
+    dest.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest.resolve()
+    infos = zf.infolist()
+    if len(infos) > max_files:
+        raise SkillBunkerError(f"ZIP archive contains too many entries ({len(infos)} > {max_files}).")
+
+    total_written = 0
+    for info in infos:
+        member = info.filename
+        if member.startswith(("/", "\\")) or ".." in Path(member).parts:
+            raise SkillBunkerError(f"Blocked unsafe path inside ZIP archive: {member}")
+        # Reject POSIX symlink entries (mode 0120000)
+        unix_mode = (info.external_attr >> 16) & 0o170000
+        if unix_mode == stat.S_IFLNK:
+            raise SkillBunkerError(f"Blocked symlink entry inside ZIP archive: {member}")
+
+        target = (dest_resolved / member).resolve()
+        try:
+            target.relative_to(dest_resolved)
+        except ValueError as exc:
+            raise SkillBunkerError(f"Blocked Zip Slip traversal entry: {member}") from exc
+
+        if info.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+
+        if info.file_size < 0 or (total_written + info.file_size) > max_total_bytes:
+            raise SkillBunkerError(
+                f"ZIP archive exceeds maximum allowed uncompressed size ({max_total_bytes} bytes)."
+            )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with zf.open(info, "r") as src, target.open("wb") as dst:
+            while True:
+                chunk = src.read(65536)
+                if not chunk:
+                    break
+                total_written += len(chunk)
+                if total_written > max_total_bytes:
+                    raise SkillBunkerError(
+                        f"ZIP archive exceeded maximum allowed uncompressed size ({max_total_bytes} bytes)."
+                    )
+                dst.write(chunk)
+    return dest_resolved
+
+
+def _validate_fetch_url(url: str, *, allow_http: bool, allowed_hosts: set[str]) -> str:
+    parsed = urllib.parse.urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    allowed_schemes = ("https", "http") if allow_http else ("https",)
+    if scheme not in allowed_schemes:
+        raise SkillBunkerError(
+            f"Blocked disallowed URL scheme `{scheme or 'none'}` in `{url}` (only {', '.join(allowed_schemes)} allowed)."
+        )
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise SkillBunkerError(f"URL is missing a valid hostname: {url}")
+    if host in allowed_hosts:
+        return url
+
+    try:
+        addr_infos = socket.getaddrinfo(host, parsed.port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise SkillBunkerError(f"Failed to resolve host `{host}`: {exc}") from exc
+
+    for info in addr_infos:
+        ip_str = info[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+        except ValueError:
+            continue
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            raise SkillBunkerError(
+                f"Blocked SSRF attempt targeting non-public IP `{ip_str}` (host `{host}`)."
+            )
+    return url
+
+
+def safe_fetch_url(
+    url: str,
+    *,
+    allow_http: bool = False,
+    allowed_hosts: set[str] | None = None,
+    max_bytes: int = 20 * 1024 * 1024,
+    timeout: int = 30,
+    headers: dict[str, str] | None = None,
+) -> bytes:
+    """Fetch a remote URL safely with scheme allowlist, DNS/IP SSRF guard, redirect re-validation, and size cap."""
+    norm_allowed = {h.strip().lower() for h in (allowed_hosts or set()) if h.strip()}
+    _validate_fetch_url(url, allow_http=allow_http, allowed_hosts=norm_allowed)
+
+    class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, hdrs: Any, newurl: str) -> Any:
+            _validate_fetch_url(newurl, allow_http=allow_http, allowed_hosts=norm_allowed)
+            return super().redirect_request(req, fp, code, msg, hdrs, newurl)
+
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
+    req_headers = {"User-Agent": "agent-skills-bunker/0.2"}
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, headers=req_headers)
+
+    with opener.open(req, timeout=timeout) as resp:
+        buf = bytearray()
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if len(buf) > max_bytes:
+                raise SkillBunkerError(
+                    f"Downloaded payload from `{url}` exceeded maximum allowed size ({max_bytes} bytes)."
+                )
+        return bytes(buf)
 
 
 def iter_skill_files(root: Path) -> list[Path]:
@@ -70,6 +303,16 @@ def is_probably_text_file(path: Path) -> bool:
     except OSError:
         return False
     return b"\x00" not in chunk
+
+
+def dir_stat_signature(root: Path) -> str:
+    """Lightweight stat-only signature (relative path, size, mtime_ns) to avoid full-file SHA-256 reads."""
+    h = hashlib.sha256()
+    for fpath in iter_skill_files(root):
+        if fpath.is_file():
+            st = fpath.stat()
+            h.update(f"{fpath.relative_to(root).as_posix()}\0{st.st_size}\0{st.st_mtime_ns}\n".encode("utf-8"))
+    return f"stat:{h.hexdigest()[:24]}"
 
 
 def hash_directory(root: Path) -> str:
@@ -152,17 +395,13 @@ def compute_path_size(path: Path) -> int:
     if not path.exists() or is_link_mount(path):
         return 0
     if path.is_file():
-        try:
-            return path.stat().st_size
-        except OSError:
-            return 0
+        return path.stat().st_size
     total = 0
     for dirpath, _dirnames, filenames in os.walk(path, followlinks=False):
         for fname in filenames:
-            try:
-                total += (Path(dirpath) / fname).stat().st_size
-            except OSError:
-                pass
+            fp = Path(dirpath) / fname
+            if fp.is_file():
+                total += fp.stat().st_size
     return total
 
 
@@ -365,26 +604,38 @@ def normalize_deploy_mode(mode: str | None, default: str = "copy") -> str:
     raise ValueError(f"Unsupported deploy/activate mode: {mode}. Use 'copy' or 'link'.")
 
 
-def find_git_dir(path: Path) -> Path | None:
-    """Locate the .git metadata directory for a target path (supports standard repos and worktrees)."""
+def _find_git_info(path: Path) -> tuple[Path, Path] | None:
+    """Locate (worktree_root, common_git_dir) for standard repos and Git worktrees."""
     cur = path.expanduser().resolve()
     if cur.is_file():
         cur = cur.parent
     for candidate in (cur, *cur.parents):
         dot_git = candidate / ".git"
         if dot_git.is_dir():
-            return dot_git
+            return (candidate, dot_git)
         if dot_git.is_file():
             try:
                 content = dot_git.read_text(encoding="utf-8").strip()
                 if content.startswith("gitdir:"):
                     raw_dir = content.split(":", 1)[1].strip()
-                    resolved = (candidate / raw_dir).resolve()
-                    if resolved.is_dir():
-                        return resolved
+                    git_dir = (candidate / raw_dir).resolve()
+                    if not git_dir.is_dir():
+                        return None
+                    common_file = git_dir / "commondir"
+                    if common_file.is_file():
+                        common_raw = common_file.read_text(encoding="utf-8").strip()
+                        common_dir = (git_dir / common_raw).resolve()
+                        return (candidate, common_dir if common_dir.is_dir() else git_dir)
+                    return (candidate, git_dir)
             except OSError:
                 return None
     return None
+
+
+def find_git_dir(path: Path) -> Path | None:
+    """Locate the .git metadata directory for a target path (supports standard repos and worktrees)."""
+    info = _find_git_info(path)
+    return info[1] if info else None
 
 
 def _git_exclude_marker(skill_id: str) -> str:
@@ -393,11 +644,10 @@ def _git_exclude_marker(skill_id: str) -> str:
 
 def add_git_exclude(deployed_path: Path, skill_id: str) -> tuple[bool, str | None]:
     """Add deployed_path to the target repository's .git/info/exclude without touching .gitignore."""
-    git_dir = find_git_dir(deployed_path.parent)
-    if git_dir is None:
+    info = _find_git_info(deployed_path.parent)
+    if info is None:
         return (False, "Target path is not inside a Git repository; skipped .git/info/exclude.")
-
-    repo_root = git_dir.parent if git_dir.name == ".git" else deployed_path.parent
+    repo_root, git_dir = info
     try:
         rel_path = deployed_path.resolve().relative_to(repo_root.resolve()).as_posix().rstrip("/") + "/"
     except ValueError:
@@ -409,7 +659,6 @@ def add_git_exclude(deployed_path: Path, skill_id: str) -> tuple[bool, str | Non
     lines = existing.splitlines()
     marker = _git_exclude_marker(skill_id)
 
-    # Check if already managed for the same path
     for idx, line in enumerate(lines):
         if line.strip() == marker and idx + 1 < len(lines) and lines[idx + 1].strip() == rel_path:
             return (True, str(exclude_file))
@@ -424,14 +673,14 @@ def add_git_exclude(deployed_path: Path, skill_id: str) -> tuple[bool, str | Non
 
 def remove_git_exclude(deployed_path: Path, skill_id: str) -> bool:
     """Remove the managed skill-bunker entry from .git/info/exclude if present."""
-    git_dir = find_git_dir(deployed_path.parent)
-    if git_dir is None:
+    info = _find_git_info(deployed_path.parent)
+    if info is None:
         return False
+    repo_root, git_dir = info
     exclude_file = git_dir / "info" / "exclude"
     if not exclude_file.exists():
         return False
 
-    repo_root = git_dir.parent if git_dir.name == ".git" else deployed_path.parent
     try:
         rel_path = deployed_path.resolve().relative_to(repo_root.resolve()).as_posix().rstrip("/") + "/"
     except ValueError:
@@ -475,8 +724,24 @@ def detect_license(skill_dir: Path, *, fallback_frontmatter_license: str = "", e
                 candidates.append(p)
 
     for lic_file in candidates:
-        text = lic_file.read_text(encoding="utf-8", errors="replace")[:4000]
+        text = lic_file.read_text(encoding="utf-8", errors="replace")[:16000]
         lower = text.lower()
+        if "gnu affero general public license" in lower or "agpl" in lower:
+            return "AGPL-3.0" if "version 3" in lower else "AGPL"
+        if "gnu lesser general public license" in lower:
+            if "version 3" in lower:
+                return "LGPL-3.0"
+            if "version 2.1" in lower:
+                return "LGPL-2.1"
+            return "LGPL"
+        if "server side public license" in lower:
+            return "SSPL-1.0"
+        if "business source license" in lower:
+            return "BUSL-1.1"
+        if "commons clause" in lower:
+            return "Commons-Clause"
+        if "elastic license" in lower:
+            return "Elastic-2.0"
         if "mit license" in lower or "permission is hereby granted, free of charge" in lower:
             return "MIT"
         if "apache license" in lower and "version 2.0" in lower:

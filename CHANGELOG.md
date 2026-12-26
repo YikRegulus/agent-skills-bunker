@@ -2,6 +2,21 @@
 
 All notable changes to `agent-skills-bunker` (**Agent Skills 调度台**) will be documented in this file.
 
+## [0.3.0] — 2026-12-27 (Streamlined CLI, 3 Meta-Skills & Core Hardening)
+
+### Breaking Changes
+- **Streamlined CLI**: Consolidated intake commands into unified `add <url|repo|npx|path|zip> [--scan]`, merged `collisions` + `budget` into `check`, added `wrap` for lightweight bilingual wrappers, switched `catalog-brief` to `list --compact`, enabled direct project-path `deploy --to <path> --local-only`, and added single-skill `export-curated --skill`.
+- **Consolidated Meta-Skills**: Merged 6 `bunker-*` meta-skills into 3 single-source skills (`bunker-intake`, `bunker-craft`, `bunker-dispatch`) packaged under `src/agent_skills_bunker/meta_skills/` for non-editable installs.
+- **Removed Redundant Layers**: Dropped `delivery_scope` state machine, wishlist, standalone LLM client, Docker/team-registry boilerplate, auto-generated empty report files (`eval_cases.json`), hash-chained audit verification (`verify_audit_log`), and unused Web endpoints/modals.
+- **Direct Reversible Soft-Delete**: `delete`, `reset-custom`, and `profile delete` now soft-delete directly into `vault/.trash/` (use `--dry-run` to preview); exact `--confirm` / hard locks apply to irreversible `--purge`, `trash empty`, and `undeploy --force`.
+
+### Hardening & Bug Fixes
+- Fixed Windows `workspace_lock()` same-thread reentrancy deadlock and Git worktree `.git/info/exclude` handling (`commondir`).
+- Added UTF-16LE/BE BOM auto-decoding (including frontmatter checks) and a 3-line sliding window in `auditor.py` for split prompt-injection and exec detection; tuned markdown false positives.
+- Made approvals and `approval_stale` per-variant (`approved_hashes`), tightened enterprise `allowed_source_domains` blocking for empty/local domains, and enforced policy checks on `export-curated` and `bundle export`.
+- Protected multi-path `drifted` copies in `sync_deployments()`, added rollback-on-failure in `import_enterprise_bundle(..., update_existing=True)`, ensured `ingest_skills()` skips `deployments.json`-managed paths everywhere, and fixed `trash restore` for `profile-delete`, `undeploy`, and combined `reset-custom`.
+- Fixed Web UI issues: `PolicyPatchRequest` 422 errors, Chinese comma splitting via newline textareas, silent re-approval prevention, and cleaner FastAPI 422/SSE error handling.
+
 ## [0.2.0] — 2026-12-26 (Enterprise Governance + Interactive Web Workbench)
 
 ### Highlights

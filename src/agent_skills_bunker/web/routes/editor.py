@@ -6,7 +6,6 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 
-from ...paths import WorkspacePaths
 from ...services.customize_service import customize_skill, diff_skill, mark_merged, reset_custom
 from ...services.editor_service import (
     apply_bilingual_wrapper,
@@ -18,13 +17,9 @@ from ...services.editor_service import (
 )
 from ...services.governance_service import record_audit_event
 from ..schemas import BilingualWrapperRequest, DeleteConfirmRequest, FileSaveRequest, ReportSaveRequest
-from ..security import AdminDep, IdentityDep
+from ..security import AdminDep, IdentityDep, get_ws as _ws
 
 router = APIRouter(prefix="/api/v1/skills/{skill_id}", tags=["editor"])
-
-
-def _ws(request: Request) -> WorkspacePaths:
-    return request.app.state.workspace
 
 
 @router.get("/files")

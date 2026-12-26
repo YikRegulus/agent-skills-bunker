@@ -19,25 +19,20 @@ from agent_skills_bunker.services.editor_service import (
     write_custom_file,
     write_report_file,
 )
+from agent_skills_bunker.services.bundle_service import (
+    export_enterprise_bundle,
+    import_enterprise_bundle,
+)
 from agent_skills_bunker.services.governance_service import (
-    eval_skill_triggers,
-    get_enterprise_insights,
     list_audit_events,
     run_ci_check,
     update_governance,
     update_policy,
 )
 from agent_skills_bunker.services.init_service import init_workspace
-from agent_skills_bunker.services.library_service import import_local, review_risk, update_meta
+from agent_skills_bunker.services.intake_service import import_local
+from agent_skills_bunker.services.library_service import review_risk, update_meta
 from agent_skills_bunker.services.profile_service import init_enterprise_profiles, list_profiles
-from agent_skills_bunker.services.registry_service import (
-    export_enterprise_bundle,
-    generate_lockfile,
-    import_enterprise_bundle,
-    registry_add,
-    registry_sync,
-    verify_lockfile,
-)
 
 
 class TestEnterpriseGovernance(unittest.TestCase):
@@ -72,15 +67,8 @@ class TestEnterpriseGovernance(unittest.TestCase):
         write_report_file(
             self.ws,
             "api-helper",
-            "eval_cases.json",
-            json.dumps(
-                {
-                    "skill_id": "api-helper",
-                    "should_trigger": ["帮我写 FastAPI 接口", "Build FastAPI route"],
-                    "should_not_trigger": ["帮我规划周末旅行"],
-                },
-                ensure_ascii=False,
-            ),
+            "analysis.md",
+            "# API Helper Analysis\nFastAPI endpoints.\n",
         )
 
     def tearDown(self) -> None:
@@ -163,25 +151,12 @@ class TestEnterpriseGovernance(unittest.TestCase):
         self.assertIn("语言规范", content)
         self.assertIn("接口开发", content)
 
-    def test_trigger_eval_insights_registry_lockfile_and_bundle(self) -> None:
-        ev = eval_skill_triggers(self.ws, "api-helper")
-        self.assertEqual(ev["positive_hits"], 2)
-        self.assertEqual(ev["negative_passes"], 1)
-
+    def test_enterprise_profiles_and_offline_bundle(self) -> None:
         ent_p = init_enterprise_profiles(self.ws)
         self.assertEqual(len(ent_p["added"]), 5)
         names = {p["name"] for p in list_profiles(self.ws)}
         self.assertIn("role-ai-dev", names)
         self.assertIn("role-ai-pm", names)
-
-        ins = get_enterprise_insights(self.ws)
-        self.assertEqual(ins["total_skills"], 1)
-
-        # Lockfile generate & verify
-        lk = generate_lockfile(self.ws)
-        self.assertEqual(lk["skill_count"], 1)
-        ver = verify_lockfile(self.ws)
-        self.assertTrue(ver["ok"])
 
         # Offline bundle export & import into a fresh employee vault
         bundle_info = export_enterprise_bundle(self.ws, profile_name="curated-all", actor="admin")
@@ -191,14 +166,6 @@ class TestEnterpriseGovernance(unittest.TestCase):
         imp = import_enterprise_bundle(emp_ws, bundle_info["bundle_path"], apply_policy=True)
         self.assertEqual(imp["imported_count"], 1)
         self.assertTrue(imp["policy_applied"])
-
-        # Team local_vault registry sync into another employee vault
-        emp2_root = self.tmp_dir / "employee_vault2"
-        init_workspace(emp2_root, set_default=False)
-        emp2_ws = WorkspacePaths(emp2_root)
-        registry_add(emp2_ws, "acme-central", str(self.ws_root))
-        sync_res = registry_sync(emp2_ws, "acme-central", auto_adopt=True)
-        self.assertEqual(sync_res["results"][0]["imported_count"], 1)
 
 
 if __name__ == "__main__":

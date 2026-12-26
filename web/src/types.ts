@@ -1,8 +1,6 @@
 export interface SessionInfo {
-  mode: "local" | "team";
-  role: "admin" | "member";
+  mode: "local";
   actor: string;
-  admin_protected: boolean;
   workspace: string;
 }
 
@@ -75,7 +73,6 @@ export interface SkillMeta {
     owner?: string;
     department?: string;
     roles?: string[];
-    visibility?: "private" | "team" | "enterprise";
     approval_status?: "draft" | "pending_review" | "approved" | "deprecated";
     approved_hash?: string;
     approved_by?: string;

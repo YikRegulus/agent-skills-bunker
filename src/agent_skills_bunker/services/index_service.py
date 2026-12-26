@@ -1,4 +1,4 @@
-"""Index aggregation (index/catalog.json), CATALOG.md rendering, and offline HTML dashboard."""
+"""Index aggregation (index/catalog.json) and CATALOG.md rendering."""
 
 from __future__ import annotations
 
@@ -8,10 +8,10 @@ from typing import Any
 from ..analyzer import compute_variant_metrics
 from ..auditor import detect_environment, scan_security
 from ..frontmatter import parse_skill_md
-from ..fs_utils import atomic_write_json, atomic_write_text, hash_directory, hash_normalized_content, read_json
-from ..models import now_iso
+from ..fs_utils import atomic_write_json, atomic_write_text, dir_stat_signature, hash_directory, hash_normalized_content, read_json
+from ..models import active_variant_section, now_iso
 from ..paths import WorkspacePaths
-from ..templates import default_categories_config, render_dashboard_html
+from ..templates import default_categories_config
 
 
 def load_all_metas(ws: WorkspacePaths) -> list[dict[str, Any]]:
@@ -70,12 +70,10 @@ def _active_variant_summary(
     deployed_by_skill: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
     variant = meta.get("active_variant", "upstream")
-    metrics_map = meta.get("metrics") or {}
-    m = metrics_map.get(variant) or metrics_map.get("upstream") or metrics_map.get("custom") or {}
+    m = active_variant_section(meta, "metrics")
     sec_map = meta.get("security") or {}
-    s = sec_map.get(variant) or sec_map.get("upstream") or sec_map.get("custom") or {}
-    env_map = meta.get("environment") or {}
-    e = env_map.get(variant) or env_map.get("upstream") or env_map.get("custom") or {}
+    s = active_variant_section(meta, "security")
+    e = active_variant_section(meta, "environment")
     rating = meta.get("rating") or {}
     curation = meta.get("curation") or {}
     source = meta.get("source") or {}
@@ -126,18 +124,6 @@ def _active_variant_summary(
     }
 
 
-def _read_capped_text(path: Path, max_chars: int = 12000) -> str:
-    if not path.is_file():
-        return ""
-    try:
-        txt = path.read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
-        return ""
-    if len(txt) > max_chars:
-        return txt[:max_chars] + "\n\n...（正文较长，已截断，完整内容请打开对应 Markdown 文件查看）"
-    return txt
-
-
 def _refresh_dirty_active_variant(ws: WorkspacePaths, meta: dict[str, Any]) -> dict[str, Any]:
     """Lightweight dirty-hash check so manual edits to custom/ or upstream/ immediately refresh meta & dashboard."""
     sid = meta.get("id")
@@ -150,22 +136,39 @@ def _refresh_dirty_active_variant(ws: WorkspacePaths, meta: dict[str, Any]) -> d
     if not vdir.exists():
         return meta
 
-    cur_hash = hash_directory(vdir)
     fp_key = "custom_hash" if v == "custom" else "upstream_hash"
     fps = meta.setdefault("fingerprints", {})
     env_map = meta.setdefault("environment", {})
     v_env = env_map.get(v) or {}
     needs_lang_backfill = "language" not in v_env
 
+    stat_sig_key = f"{v}_stat_sig"
+    cur_stat_sig = dir_stat_signature(vdir)
+    if fps.get(stat_sig_key) == cur_stat_sig and fps.get(fp_key) and not needs_lang_backfill:
+        return meta
+
+    cur_hash = hash_directory(vdir)
     if fps.get(fp_key) == cur_hash and not needs_lang_backfill:
+        fps[stat_sig_key] = cur_stat_sig
+        atomic_write_json(ws.skill_meta(sid), meta)
         return meta
 
     fps[fp_key] = cur_hash
+    fps[stat_sig_key] = cur_stat_sig
     if v == "upstream":
         fps["upstream_content_hash"] = hash_normalized_content(vdir)
     meta.setdefault("metrics", {})[v] = compute_variant_metrics(vdir)
     meta.setdefault("environment", {})[v] = detect_environment(vdir)
     meta.setdefault("security", {})[v] = scan_security(vdir, ws.audit_rules_config)
+    sec = meta["security"]
+    rev_h = str((sec.get("reviewed_hashes") or {}).get(v) or sec.get("reviewed_hash") or "")
+    if sec.get("reviewed") and rev_h and rev_h != cur_hash:
+        sec["approval_stale"] = True
+    gov = meta.get("governance") or {}
+    app_h = str((gov.get("approved_hashes") or {}).get(v) or gov.get("approved_hash") or "")
+    if gov.get("approval_status") == "approved" and app_h and app_h != cur_hash:
+        gov["approval_stale"] = True
+        meta["governance"] = gov
     skill_md = vdir / "SKILL.md"
     if skill_md.is_file():
         fm = parse_skill_md(skill_md)
@@ -192,7 +195,7 @@ def _render_catalog_md(ws: WorkspacePaths, catalog: dict[str, Any]) -> str:
     lines = [
         f"# Agent Skills 调度台 总览仪表盘（{ws.root.name}）",
         "",
-        f"> 自动生成于 {catalog['generated_at']} · 运行 `skill-bunker reindex` 刷新 · 运行 `skill-bunker dashboard` 生成离线交互 HTML 看板",
+        f"> 自动生成于 {catalog['generated_at']} · 运行 `skill-bunker reindex` 刷新 · 运行 `skill-bunker web` 打开交互工作台",
         "",
         "## 统计总览",
         "",
@@ -224,7 +227,7 @@ def _render_catalog_md(ws: WorkspacePaths, catalog: dict[str, Any]) -> str:
                 "## 技能库",
                 "",
                 "当前冷库为空。快速开始：",
-                "- 导入单个或合集仓库：`skill-bunker import-url <github-url>` 或 `skill-bunker import-git <repo> --scan`",
+                "- 导入单个或合集仓库：`skill-bunker add <github-url>` 或 `skill-bunker add <repo> --scan`",
                 "- 收编电脑已有 Skill：`skill-bunker ingest --from global-agents`",
                 "",
             ]
@@ -265,8 +268,12 @@ def _render_catalog_md(ws: WorkspacePaths, catalog: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def rebuild_index(ws: WorkspacePaths, *, generate_dashboard: bool = True) -> dict[str, Any]:
-    metas = [_refresh_dirty_active_variant(ws, m) for m in load_all_metas(ws)]
+def rebuild_index(ws: WorkspacePaths, *, only_skill_id: str | None = None) -> dict[str, Any]:
+    raw_metas = load_all_metas(ws)
+    if only_skill_id:
+        metas = [_refresh_dirty_active_variant(ws, m) if m.get("id") == only_skill_id else m for m in raw_metas]
+    else:
+        metas = [_refresh_dirty_active_variant(ws, m) for m in raw_metas]
     comparisons = load_comparisons(ws)
     cat_cfg = read_json(ws.categories_config, default_categories_config()) or default_categories_config()
     group_labels = {g["id"]: g["label"] for g in cat_cfg.get("groups", [])}
@@ -307,39 +314,9 @@ def rebuild_index(ws: WorkspacePaths, *, generate_dashboard: bool = True) -> dic
     atomic_write_json(ws.catalog_json, catalog)
     atomic_write_text(ws.catalog_md, _render_catalog_md(ws, catalog))
 
-    result: dict[str, Any] = {
+    return {
         "catalog_json": str(ws.catalog_json),
         "catalog_md": str(ws.catalog_md),
         "skill_count": len(skills),
         "comparison_count": len(comparisons),
     }
-    if generate_dashboard:
-        # Attach capped Markdown previews strictly to the HTML dashboard payload (keeps catalog.json lean)
-        dash_skills: list[dict[str, Any]] = []
-        for s in skills:
-            sid = s["id"]
-            v = s.get("active_variant", "upstream")
-            vdir = ws.skill_variant_dir(sid, v)
-            if not vdir.exists():
-                vdir = ws.skill_variant_dir(sid, "upstream")
-            rdir = ws.skill_reports_dir(sid)
-            dash_skills.append(
-                {
-                    **s,
-                    "analysis_md": _read_capped_text(rdir / "analysis.md"),
-                    "trials_md": _read_capped_text(rdir / "trials.md"),
-                    "skill_md_preview": _read_capped_text(vdir / "SKILL.md"),
-                }
-            )
-        dash_comps: list[dict[str, Any]] = []
-        for c in comparisons:
-            cpath = ws.root / c["file"]
-            dash_comps.append({**c, "content_md": _read_capped_text(cpath, max_chars=18000)})
-        dash_payload = {**catalog, "skills": dash_skills, "comparisons": dash_comps}
-        atomic_write_text(ws.dashboard_html, render_dashboard_html(dash_payload))
-        result["dashboard_html"] = str(ws.dashboard_html)
-    return result
-
-
-def generate_dashboard(ws: WorkspacePaths) -> dict[str, Any]:
-    return rebuild_index(ws, generate_dashboard=True)

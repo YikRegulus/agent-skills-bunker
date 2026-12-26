@@ -41,10 +41,10 @@ class TestInitAndAuditor(unittest.TestCase):
         res_a = init_workspace(vault_a, set_default=True)
         self.assertTrue((vault_a / ".skill-bunker-root").is_file())
         self.assertTrue((vault_a / "CATALOG.md").is_file())
-        self.assertTrue((vault_a / "index" / "dashboard.html").is_file())
-        self.assertEqual(len(res_a["meta_skills_installed"]), 6)
-        self.assertTrue((vault_a / ".agents" / "skills" / "bunker-bootstrap" / "SKILL.md").is_file())
-        self.assertTrue((vault_a / ".agents" / "skills" / "bunker-skill-recommender" / "SKILL.md").is_file())
+        self.assertEqual(len(res_a["meta_skills_installed"]), 3)
+        self.assertTrue((vault_a / ".agents" / "skills" / "bunker-intake" / "SKILL.md").is_file())
+        self.assertTrue((vault_a / ".agents" / "skills" / "bunker-craft" / "SKILL.md").is_file())
+        self.assertTrue((vault_a / ".agents" / "skills" / "bunker-dispatch" / "SKILL.md").is_file())
 
         # Fallback to global default_workspace from unrelated cwd
         unrelated = self.tmp_dir / "unrelated"
@@ -70,7 +70,7 @@ class TestInitAndAuditor(unittest.TestCase):
         demo_dir = self.tmp_dir / "demo"
         res = create_demo_workspace(demo_dir)
         self.assertEqual(len(res["seeded_skills"]), 3)
-        self.assertTrue(Path(res["dashboard_html"]).is_file())
+        self.assertTrue((demo_dir / "index" / "catalog.json").is_file())
         self.assertTrue((demo_dir / "comparisons" / "weekly-writing-compare.md").is_file())
 
     def test_frontmatter_folded_and_quoted(self) -> None:

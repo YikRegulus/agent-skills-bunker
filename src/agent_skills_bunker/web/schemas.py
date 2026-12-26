@@ -2,24 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class TokenExchangeRequest(BaseModel):
     token: str = ""
-
-
-class WorkspaceSwitchRequest(BaseModel):
-    directory: str
-
-
-class WorkspaceInitRequest(BaseModel):
-    directory: str
-    set_default: bool = True
-    init_git: bool = False
-    enterprise_profiles: bool = False
 
 
 class SkillMetaPatchRequest(BaseModel):
@@ -42,7 +31,6 @@ class GovernancePatchRequest(BaseModel):
     owner: str | None = None
     department: str | None = None
     roles: list[str] | None = None
-    visibility: str | None = None
     approval_status: str | None = None
     review_note: str = ""
 
@@ -83,6 +71,22 @@ class BilingualWrapperRequest(BaseModel):
     apply: bool = False
 
 
+class AddSkillRequest(BaseModel):
+    source: str | None = None
+    text: str | None = None
+    scan: bool = False
+    name: str | None = None
+    skill_id: str | None = None
+    description: str | None = None
+    category: str | None = None
+    ref: str | None = None
+    subpath: str | None = None
+    skills: list[str] | None = None
+    import_all: bool = False
+    note: str = ""
+    force: bool = False
+
+
 class ImportUrlRequest(BaseModel):
     url: str
     skill_id: str | None = None
@@ -118,14 +122,6 @@ class ImportTextRequest(BaseModel):
     force: bool = False
 
 
-class ImportLocalRequest(BaseModel):
-    path: str
-    skill_id: str | None = None
-    category: str | None = None
-    import_all: bool = False
-    force: bool = False
-
-
 class IngestRequest(BaseModel):
     from_path: str | None = None
     target_alias: str | None = None
@@ -138,12 +134,6 @@ class NewSkillRequest(BaseModel):
     description: str = ""
     category: str = "other/uncategorized"
     license_name: str = "MIT"
-
-
-class WishAddRequest(BaseModel):
-    url: str
-    note: str = ""
-    category: str = ""
 
 
 class CompareRequest(BaseModel):
@@ -162,7 +152,7 @@ class SupersedeRequest(BaseModel):
 class RecommendRequest(BaseModel):
     query: str
     alt_query: str | None = None
-    top_n: int = 5
+    top_n: int = Field(default=5, ge=1, le=50)
     stage: str | None = None
     stack: str | None = None
     include_inbox: bool = True
@@ -243,26 +233,9 @@ class PullBackRequest(BaseModel):
     sync_siblings: bool = False
 
 
-class LlmConfigRequest(BaseModel):
-    preset: str | None = None
-    base_url: str | None = None
-    api_key: str | None = None
-    model: str | None = None
-    timeout: int | None = None
-    temperature: float | None = None
-
-
 class AuditRulesRequest(BaseModel):
     disabled_rules: list[str] = Field(default_factory=list)
     custom_rules: list[dict[str, Any]] = Field(default_factory=list)
-
-
-class RegistryAddRequest(BaseModel):
-    name: str
-    source: str
-    kind: str = "auto"
-    ref: str = ""
-    description: str = ""
 
 
 class BundleExportRequest(BaseModel):
@@ -271,7 +244,17 @@ class BundleExportRequest(BaseModel):
     include_reports: bool = True
 
 
-class PackExportRequest(BaseModel):
-    profile_name: str
-    pack_title: str = ""
-    author: str = ""
+class PolicyPatchRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    mode: Literal["personal", "enterprise"] | None = None
+    org_name: str | None = None
+    allowed_source_domains: list[str] | None = None
+    blocked_source_domains: list[str] | None = None
+    blocked_licenses: list[str] | None = None
+    block_unknown_licenses: bool | None = None
+    require_review_for_medium: bool | None = None
+    block_high_risk_override: bool | None = None
+    require_approved_for_deploy: bool | None = None
+    max_profile_metadata_tokens: int | None = Field(default=None, ge=100, le=100000)
+    max_collision_jaccard: float | None = Field(default=None, ge=0.05, le=1.0)

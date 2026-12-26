@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .fs_utils import atomic_write_json
 from .models import BUILTIN_META_SKILLS, WorkspaceNotFoundError
 
 HOME_ENV = "SKILL_BUNKER_HOME"
@@ -34,10 +35,7 @@ def load_global_config() -> dict[str, Any]:
 
 def save_global_config(data: dict[str, Any]) -> Path:
     path = global_config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_write_json(path, data)
     return path
 
 
@@ -86,16 +84,8 @@ class WorkspacePaths:
         return self.config_dir / "audit_rules.json"
 
     @property
-    def wishlist_config(self) -> Path:
-        return self.config_dir / "wishlist.json"
-
-    @property
     def policy_config(self) -> Path:
         return self.config_dir / "policy.json"
-
-    @property
-    def registries_config(self) -> Path:
-        return self.config_dir / "registries.json"
 
     @property
     def targets_example(self) -> Path:
@@ -120,10 +110,6 @@ class WorkspacePaths:
     @property
     def catalog_json(self) -> Path:
         return self.index_dir / "catalog.json"
-
-    @property
-    def dashboard_html(self) -> Path:
-        return self.index_dir / "dashboard.html"
 
     @property
     def catalog_md(self) -> Path:
@@ -160,10 +146,6 @@ class WorkspacePaths:
     @property
     def audit_log_path(self) -> Path:
         return self.state_dir / "audit_log.jsonl"
-
-    @property
-    def lockfile_path(self) -> Path:
-        return self.root / "bunker.lock.json"
 
     @property
     def agents_skills_dir(self) -> Path:

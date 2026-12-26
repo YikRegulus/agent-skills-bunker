@@ -19,8 +19,10 @@ from ..fs_utils import (
     move_to_trash,
     normalize_deploy_mode,
     read_json,
+    read_json_strict,
     remove_git_exclude,
     safe_remove_child,
+    workspace_lock,
 )
 from ..models import SkillBunkerError, now_iso, slugify
 from ..paths import WorkspacePaths, is_protected_meta_skill
@@ -32,11 +34,17 @@ from .library_service import _load_meta_or_raise, _save_meta, inspect_variant_di
 from .profile_service import resolve_profile
 
 
-def _load_targets(ws: WorkspacePaths, *, auto_init: bool = True) -> dict[str, Any]:
+def _safe_read_text(path: Path, limit: int) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")[:limit]
+    except OSError:
+        return ""
+
+
+def _load_targets(ws: WorkspacePaths, *, auto_init: bool = False) -> dict[str, Any]:
     if auto_init and not ws.targets_local.exists():
-        target_init(ws)
-    data = read_json(ws.targets_local, {"targets": {}}) or {"targets": {}}
-    return dict(data.get("targets") or {})
+        return {}
+    return dict(read_json(ws.targets_local, {"targets": {}})["targets"] or {})
 
 
 def _save_targets(ws: WorkspacePaths, targets: dict[str, Any]) -> None:
@@ -44,8 +52,7 @@ def _save_targets(ws: WorkspacePaths, targets: dict[str, Any]) -> None:
 
 
 def _load_deployments(ws: WorkspacePaths) -> list[dict[str, Any]]:
-    data = read_json(ws.deployments_json, {"deployments": []}) or {"deployments": []}
-    return list(data.get("deployments") or [])
+    return list(read_json(ws.deployments_json, {"deployments": []})["deployments"] or [])
 
 
 def _save_deployments(ws: WorkspacePaths, deployments: list[dict[str, Any]]) -> None:
@@ -53,7 +60,7 @@ def _save_deployments(ws: WorkspacePaths, deployments: list[dict[str, Any]]) -> 
 
 
 def target_init(ws: WorkspacePaths) -> dict[str, Any]:
-    targets = _load_targets(ws, auto_init=False)
+    targets = _load_targets(ws)
     detected = detect_local_agent_targets()
     added: list[str] = []
     all_global_paths: list[str] = []
@@ -85,14 +92,67 @@ def target_init(ws: WorkspacePaths) -> dict[str, Any]:
 
 PROJECT_IDE_DIRS: tuple[tuple[str, str, str], ...] = (
     ("agents", ".agents", ".agents/skills"),
+    ("antigravity", ".gemini", ".gemini/skills"),
     ("claude", ".claude", ".claude/skills"),
     ("cursor", ".cursor", ".cursor/skills"),
     ("codex", ".codex", ".codex/skills"),
+    ("windsurf", ".windsurf", ".windsurf/skills"),
 )
 
 
+SCAN_PROJECT_BOUNDARY_NOTICE = (
+    "SHALLOW_SCAN_ONLY: This output is the ONLY permitted inspection of the target project "
+    "from the skill-bunker control desk. Do NOT read target project source files, do NOT audit "
+    "code or vulnerabilities, and do NOT output architecture diagnoses or evolution/refactoring "
+    "roadmaps. Use ONLY this shallow profile + the user's intent to decompose capability slots, "
+    "recommend skills/profiles, warn about pitfalls, and provide deployment commands."
+)
+
+_SKIP_TOP_LEVEL_DIRS = frozenset({"node_modules", "__pycache__", "venv", "dist", "build", "vault"})
+
+_JS_DEP_STACK_MAP: dict[str, str] = {
+    "react": "react",
+    "next": "nextjs",
+    "vue": "vue",
+    "nuxt": "nuxt",
+    "svelte": "svelte",
+    "typescript": "typescript",
+    "tailwindcss": "tailwindcss",
+    "vite": "vite",
+    "playwright": "playwright",
+    "@playwright/test": "playwright",
+    "vitest": "vitest",
+    "jest": "jest",
+    "express": "express",
+    "@nestjs/core": "nestjs",
+    "prisma": "prisma",
+    "electron": "electron",
+    "astro": "astro",
+}
+
+
+def _inspect_package_json_stack(pkg_path: Path, stack: set[str]) -> bool:
+    """Inspect dependency names in a package.json manifest (no source files read). Returns True if `bin` exists."""
+    if not pkg_path.is_file():
+        return False
+    pkg_data = read_json(pkg_path, {}) or {}
+    if not isinstance(pkg_data, dict):
+        return False
+    stack.add("node")
+    all_deps: dict[str, Any] = {}
+    for key in ("dependencies", "devDependencies", "peerDependencies"):
+        block = pkg_data.get(key)
+        if isinstance(block, dict):
+            all_deps.update(block)
+    dep_names = {k.lower() for k in all_deps.keys()}
+    for dep, label in _JS_DEP_STACK_MAP.items():
+        if dep in dep_names:
+            stack.add(label)
+    return bool(pkg_data.get("bin"))
+
+
 def scan_project(project_dir: str | Path) -> dict[str, Any]:
-    """Read-only inspection of any local project folder: tech stack, Git status, AI IDE dirs, and existing skills."""
+    """Read-only shallow inspection of any local project folder: tech stack, signals, Git status, AI IDE dirs, and existing skills."""
     root = Path(project_dir).expanduser().resolve()
     if not root.exists() or not root.is_dir():
         raise SkillBunkerError(f"Project directory does not exist: {root}")
@@ -100,40 +160,14 @@ def scan_project(project_dir: str | Path) -> dict[str, Any]:
     is_git = find_git_dir(root) is not None
     stack: set[str] = set()
 
-    # 1. package.json inspection
-    pkg_json = root / "package.json"
-    if pkg_json.is_file():
-        stack.add("node")
-        pkg_data = read_json(pkg_json, {}) or {}
-        if isinstance(pkg_data, dict):
-            all_deps = {}
-            for key in ("dependencies", "devDependencies", "peerDependencies"):
-                block = pkg_data.get(key)
-                if isinstance(block, dict):
-                    all_deps.update(block)
-            dep_names = {k.lower() for k in all_deps.keys()}
-            js_map = {
-                "react": "react",
-                "next": "nextjs",
-                "vue": "vue",
-                "nuxt": "nuxt",
-                "svelte": "svelte",
-                "typescript": "typescript",
-                "tailwindcss": "tailwindcss",
-                "vite": "vite",
-                "playwright": "playwright",
-                "@playwright/test": "playwright",
-                "vitest": "vitest",
-                "jest": "jest",
-                "express": "express",
-                "@nestjs/core": "nestjs",
-                "prisma": "prisma",
-                "electron": "electron",
-                "astro": "astro",
-            }
-            for dep, label in js_map.items():
-                if dep in dep_names:
-                    stack.add(label)
+    # 1. package.json inspection (root + shallow embedded frontend manifests, zero source code read)
+    has_pkg_bin = _inspect_package_json_stack(root / "package.json", stack)
+    has_embedded_frontend = False
+    for sub in ("web", "frontend", "client", "ui"):
+        sub_pkg = root / sub / "package.json"
+        if sub_pkg.is_file():
+            has_embedded_frontend = True
+            _inspect_package_json_stack(sub_pkg, stack)
 
     # 2. Python project manifests
     py_text_parts: list[str] = []
@@ -141,12 +175,9 @@ def scan_project(project_dir: str | Path) -> dict[str, Any]:
         fp = root / fname
         if fp.is_file():
             stack.add("python")
-            try:
-                py_text_parts.append(fp.read_text(encoding="utf-8", errors="replace")[:12000].lower())
-            except OSError:
-                pass
-    if py_text_parts:
-        py_hay = "\n".join(py_text_parts)
+            py_text_parts.append(_safe_read_text(fp, 12000).lower())
+    py_hay = "\n".join(py_text_parts)
+    if py_hay:
         for kw in (
             "fastapi", "django", "flask", "pytest", "pydantic", "sqlalchemy",
             "pandas", "numpy", "torch", "langchain", "streamlit", "playwright",
@@ -179,6 +210,21 @@ def scan_project(project_dir: str | Path) -> dict[str, Any]:
             stack.add("terraform")
     except OSError:
         pass
+
+    # 3b. Depth-1 immediate child directory names (no recursion, no source reads)
+    top_level_dirs: list[str] = []
+    try:
+        for child in sorted(root.iterdir(), key=lambda p: p.name.lower()):
+            if not child.is_dir():
+                continue
+            name = child.name
+            if name.startswith(".") or name in _SKIP_TOP_LEVEL_DIRS:
+                continue
+            top_level_dirs.append(name)
+            if len(top_level_dirs) >= 20:
+                break
+    except OSError:
+        top_level_dirs = []
 
     # 4. Detect existing AI client directories & already-installed skills in the project
     detected_ide_dirs: list[dict[str, Any]] = []
@@ -233,20 +279,41 @@ def scan_project(project_dir: str | Path) -> dict[str, Any]:
     for rname in ("README.zh-CN.md", "README.md", "readme.md"):
         rp = root / rname
         if rp.is_file():
-            try:
-                readme_excerpt = rp.read_text(encoding="utf-8", errors="replace").strip()[:800]
-            except OSError:
-                readme_excerpt = ""
+            readme_excerpt = _safe_read_text(rp, 800).strip()
             if readme_excerpt:
                 break
 
+    # 6. Zero-source-read shallow project signals derived strictly from manifests, top-level dirs & stack
+    project_signals: set[str] = set()
+    if has_embedded_frontend or any(t in stack for t in ("react", "vue", "nextjs", "nuxt", "svelte", "astro", "vite", "tailwindcss")):
+        project_signals.add("web-frontend")
+    if any(t in stack for t in ("fastapi", "django", "flask", "express", "nestjs", "go", "rust", "java")):
+        project_signals.add("backend-api")
+    if "[project.scripts]" in py_hay or has_pkg_bin:
+        project_signals.add("cli-tool")
+    if any((root / d).is_dir() for d in ("tests", "test", "__tests__", "e2e", "cypress")) or any(
+        t in stack for t in ("pytest", "vitest", "jest", "playwright")
+    ):
+        project_signals.add("tests")
+    if (root / ".github" / "workflows").is_dir() or (root / ".gitlab-ci.yml").is_file():
+        project_signals.add("ci-cd")
+    if "docker" in stack or "kubernetes" in stack:
+        project_signals.add("containers")
+    if (root / "docs").is_dir() or bool(readme_excerpt):
+        project_signals.add("docs")
+    if (root / "SECURITY.md").is_file() or (root / ".github" / "SECURITY.md").is_file():
+        project_signals.add("security-policy")
+
     return {
+        "bunker_boundary_notice": SCAN_PROJECT_BOUNDARY_NOTICE,
         "project_root": str(root),
         "project_name": root.name,
         "suggested_alias": slugify(root.name) or "my-project",
         "is_git_repo": is_git,
         "recommended_local_only": is_git,
         "tech_stack": sorted(stack),
+        "top_level_dirs": top_level_dirs,
+        "project_signals": sorted(project_signals),
         "detected_ide_dirs": detected_ide_dirs,
         "recommended_skill_paths": recommended_skill_paths,
         "existing_skill_count": len(existing_skills),
@@ -267,34 +334,52 @@ def target_add(
     norm_mode = normalize_deploy_mode(mode, default="copy")
     if not paths:
         raise SkillBunkerError("At least one target directory path is required.")
-    targets = _load_targets(ws)
-    resolved_paths = [str(Path(p).expanduser().resolve()) if not p.startswith("~") else p for p in paths]
+    with workspace_lock(ws.root):
+        targets = _load_targets(ws)
+        resolved_paths = [str(Path(p).expanduser().resolve()) if not p.startswith("~") else p for p in paths]
 
-    warnings: list[str] = []
-    if scope == "project":
-        for p in resolved_paths:
-            if p.startswith("~"):
-                continue
-            cand = Path(p)
-            if cand.name.lower() != "skills" and any(
-                (cand / marker).exists() for marker in (".git", "package.json", "pyproject.toml", "Cargo.toml", "go.mod")
-            ):
-                warnings.append(
-                    f"Path `{cand}` looks like a project root rather than a `skills/` subfolder. "
-                    f"Consider using `target add-project {alias} \"{cand}\"` so skills deploy cleanly into `.agents/skills/`."
-                )
+        warnings: list[str] = []
+        if scope == "project":
+            for p in resolved_paths:
+                if p.startswith("~"):
+                    continue
+                cand = Path(p)
+                if cand.name.lower() != "skills" and any(
+                    (cand / marker).exists() for marker in (".git", "package.json", "pyproject.toml", "Cargo.toml", "go.mod")
+                ):
+                    warnings.append(
+                        f"Path `{cand}` looks like a project root rather than a `skills/` subfolder. "
+                        f"Consider using `target add {alias} \"{cand}\"` so skills deploy cleanly into `.agents/skills/`."
+                    )
 
-    targets[alias] = {
-        "scope": scope,
-        "mode": norm_mode,
-        "paths": resolved_paths,
-        "description": description,
-    }
-    _save_targets(ws, targets)
+        targets[alias] = {
+            "scope": scope,
+            "mode": norm_mode,
+            "paths": resolved_paths,
+            "description": description,
+        }
+        _save_targets(ws, targets)
     res: dict[str, Any] = {"alias": alias, "config": targets[alias]}
     if warnings:
         res["warnings"] = warnings
     return res
+
+
+def target_delete(ws: WorkspacePaths, alias: str) -> dict[str, Any]:
+    """Remove a target alias from targets.local.json without deleting external files."""
+    with workspace_lock(ws.root):
+        targets = _load_targets(ws)
+        if alias not in targets:
+            raise SkillBunkerError(f"Unknown target alias: `{alias}`.")
+        removed = targets.pop(alias)
+        _save_targets(ws, targets)
+        deployments = _load_deployments(ws)
+        kept = [d for d in deployments if d.get("target_alias") != alias]
+        cleaned_records = len(deployments) - len(kept)
+        if cleaned_records:
+            _save_deployments(ws, kept)
+    rebuild_index(ws)
+    return {"alias": alias, "deleted": True, "removed": removed, "cleaned_deployments": cleaned_records}
 
 
 def target_add_project(
@@ -367,87 +452,101 @@ def deploy_skill(
     local_only: bool = False,
     trial: bool = False,
     allow_high_risk: bool = False,
+    actor: str = "local",
 ) -> dict[str, Any]:
     targets = _load_targets(ws)
     if target_alias not in targets:
-        raise SkillBunkerError(
-            f"Unknown target `{target_alias}`. Run `skill-bunker target list` or `skill-bunker target add {target_alias} <path>`."
-        )
+        raw_dir = Path(target_alias).expanduser()
+        if raw_dir.is_dir():
+            alias = slugify(raw_dir.resolve().name) or "project"
+            info = target_add_project(ws, alias, raw_dir, mode=mode or "copy")
+            target_alias = info["alias"]
+            if info.get("is_git_repo") and not local_only:
+                local_only = True
+            targets = _load_targets(ws)
+        else:
+            raise SkillBunkerError(
+                f"Unknown target `{target_alias}`. Pass an existing project path or run `skill-bunker target add {target_alias} <path>`."
+            )
     tcfg = targets[target_alias]
     meta = _load_meta_or_raise(ws, skill_id)
     chosen_variant = variant or meta.get("active_variant", "upstream")
-    pol = read_json(ws.policy_config, {}) or {}
+    pol = read_json_strict(ws.policy_config, {}) or {}
     eff_allow_high_risk = allow_high_risk
-    if pol.get("mode") == "enterprise":
-        if pol.get("block_high_risk_override") and allow_high_risk:
-            eff_allow_high_risk = False
-        if pol.get("require_approved_for_deploy"):
-            gov = meta.get("governance") or {}
-            if gov.get("approval_status") != "approved" or gov.get("approval_stale"):
-                from ..models import SecurityGateError
-
-                raise SecurityGateError(
-                    f"Enterprise policy blocks deploying `{skill_id}` before it is approved (status={gov.get('approval_status', 'draft')}, stale={bool(gov.get('approval_stale'))}).",
-                    details={"skill_id": skill_id, "reason": "APPROVAL_REQUIRED"},
-                )
+    if pol.get("mode") == "enterprise" and pol.get("block_high_risk_override"):
+        eff_allow_high_risk = False
     insp = enforce_security_gate(ws, meta, chosen_variant, allow_high_risk=eff_allow_high_risk)
+
+    from .governance_service import enforce_enterprise_export_policy
+
+    enforce_enterprise_export_policy(ws, meta, chosen_variant, policy=pol, live_hash=insp["dir_hash"])
 
     req_mode = normalize_deploy_mode(mode, default=tcfg.get("mode", "copy"))
     src_dir = ws.skill_variant_dir(skill_id, chosen_variant)
     src_hash = insp["dir_hash"]
 
-    deployments = _load_deployments(ws)
     deployed_entries: list[dict[str, Any]] = []
     warnings: list[str] = []
 
-    for raw_path in tcfg.get("paths", []):
-        target_root = Path(raw_path).expanduser().resolve()
-        dst_dir = target_root / skill_id
+    with workspace_lock(ws.root):
+        deployments = _load_deployments(ws)
+        for raw_path in tcfg.get("paths", []):
+            target_root = Path(raw_path).expanduser().resolve()
+            dst_dir = target_root / skill_id
+            assert_safe_child_dir(dst_dir, target_root)
 
-        warn = None
-        if req_mode == "link":
-            actual_mode, warn = create_link_mount(src_dir, dst_dir)
-        else:
-            copy_directory(src_dir, dst_dir)
-            actual_mode = "copy"
-        if warn:
-            warnings.append(warn)
+            warn = None
+            if req_mode == "link":
+                actual_mode, warn = create_link_mount(src_dir, dst_dir)
+            else:
+                copy_directory(src_dir, dst_dir)
+                actual_mode = "copy"
+            if warn:
+                warnings.append(warn)
 
-        git_excluded = False
-        if local_only:
-            ok, msg = add_git_exclude(dst_dir, skill_id)
-            git_excluded = ok
-            if not ok and msg:
-                warnings.append(msg)
+            git_excluded = False
+            if local_only:
+                ok, msg = add_git_exclude(dst_dir, skill_id)
+                git_excluded = ok
+                if not ok and msg:
+                    warnings.append(msg)
 
-        record = {
-            "skill_id": skill_id,
-            "target_alias": target_alias,
-            "target_path": str(dst_dir),
-            "variant": chosen_variant,
-            "mode": actual_mode,
-            "local_only": bool(local_only),
-            "git_excluded": git_excluded,
-            "trial": bool(trial),
-            "source_hash": src_hash,
-            "deployed_hash": hash_directory(dst_dir),
-            "deployed_at": now_iso(),
-        }
-        # Upsert by (skill_id, target_alias, target_path)
-        deployments = [
-            d
-            for d in deployments
-            if not (
-                d.get("skill_id") == skill_id
-                and d.get("target_alias") == target_alias
-                and d.get("target_path") == str(dst_dir)
-            )
-        ]
-        deployments.append(record)
-        deployed_entries.append(record)
+            record = {
+                "skill_id": skill_id,
+                "target_alias": target_alias,
+                "target_path": str(dst_dir),
+                "variant": chosen_variant,
+                "mode": actual_mode,
+                "local_only": bool(local_only),
+                "git_excluded": git_excluded,
+                "trial": bool(trial),
+                "source_hash": src_hash,
+                "deployed_hash": hash_directory(dst_dir),
+                "deployed_at": now_iso(),
+            }
+            deployments = [
+                d
+                for d in deployments
+                if not (
+                    d.get("skill_id") == skill_id
+                    and d.get("target_alias") == target_alias
+                    and d.get("target_path") == str(dst_dir)
+                )
+            ]
+            deployments.append(record)
+            deployed_entries.append(record)
 
-    _save_deployments(ws, deployments)
-    rebuild_index(ws)
+        _save_deployments(ws, deployments)
+    rebuild_index(ws, only_skill_id=skill_id)
+    from .governance_service import record_audit_event
+
+    record_audit_event(
+        ws,
+        "deploy.skill",
+        actor=actor,
+        target=f"{skill_id}->{target_alias}",
+        details={"variant": chosen_variant, "local_only": bool(local_only), "trial": bool(trial)},
+    )
     scope = str(tcfg.get("scope", "project"))
     if scope == "global":
         next_step_hint = (
@@ -479,6 +578,7 @@ def deploy_profile(
     mode: str | None = None,
     local_only: bool = False,
     allow_high_risk: bool = False,
+    actor: str = "local",
 ) -> dict[str, Any]:
     resolved = resolve_profile(ws, profile_name)
     results = []
@@ -491,6 +591,7 @@ def deploy_profile(
             mode=mode,
             local_only=local_only,
             allow_high_risk=allow_high_risk,
+            actor=actor,
         )
         results.append(res)
     return {
@@ -507,6 +608,7 @@ def undeploy_skill(
     target_alias: str,
     *,
     force: bool = False,
+    actor: str = "local",
 ) -> dict[str, Any]:
     """Conservatively remove a managed deployed skill, refusing drifted edits unless --force and backing up copies to .trash/."""
     if is_protected_meta_skill(skill_id):
@@ -562,7 +664,7 @@ def undeploy_skill(
                     allowed_parent=dst.parent,
                     action="undeploy",
                     skill_id=skill_id,
-                    metadata={"target_alias": target_alias, "local_only": bool(rec.get("local_only", False))},
+                    metadata={"deployment_record": dict(rec)},
                 )
                 trashed_ids.append(t["trash_id"])
             removed_paths.append(str(dst))
@@ -585,6 +687,15 @@ def undeploy_skill(
 
     _save_deployments(ws, remaining)
     rebuild_index(ws)
+    from .governance_service import record_audit_event
+
+    record_audit_event(
+        ws,
+        "deploy.undeploy",
+        actor=actor,
+        target=f"{skill_id}@{target_alias}",
+        details={"force": bool(force), "removed_count": len(removed_paths)},
+    )
     return {
         "skill_id": skill_id,
         "target_alias": target_alias,
@@ -603,29 +714,33 @@ def check_deployments(ws: WorkspacePaths) -> dict[str, Any]:
 
     for rec in deployments:
         sid = rec["skill_id"]
+        meta = read_json(ws.skill_meta(sid), {})
+        active_variant = str(meta.get("active_variant") or rec.get("variant", "upstream")) if isinstance(meta, dict) and meta else rec.get("variant", "upstream")
         variant = rec.get("variant", "upstream")
         dst = Path(rec["target_path"])
-        src = ws.skill_variant_dir(sid, variant)
+        src = ws.skill_variant_dir(sid, active_variant)
+        rec_src = ws.skill_variant_dir(sid, variant)
 
         if not src.exists():
             status = "source_missing"
         elif not dst.exists() and not dst.is_symlink():
             status = "missing"
         elif is_link_mount(dst):
-            status = "synced"
+            status = "outdated" if variant != active_variant else "synced"
         else:
             cur_src_hash = hash_directory(src)
+            cur_rec_src_hash = hash_directory(rec_src) if rec_src.exists() else ""
             cur_dst_hash = hash_directory(dst)
             recorded_deployed_hash = rec.get("deployed_hash") or rec.get("source_hash")
-            if cur_dst_hash != recorded_deployed_hash and cur_dst_hash != cur_src_hash:
+            if recorded_deployed_hash and cur_dst_hash != recorded_deployed_hash and cur_dst_hash != cur_rec_src_hash and cur_dst_hash != cur_src_hash:
                 status = "drifted"
-            elif cur_src_hash != cur_dst_hash:
+            elif variant != active_variant or cur_src_hash != cur_dst_hash:
                 status = "outdated"
             else:
                 status = "synced"
 
         counts[status] = counts.get(status, 0) + 1
-        items.append({**rec, "state": status})
+        items.append({**rec, "active_variant": active_variant, "state": status})
 
     return {"total": len(items), "summary": counts, "deployments": items}
 
@@ -743,16 +858,17 @@ def sync_deployments(
     report = check_deployments(ws)
     synced: list[dict[str, Any]] = []
     skipped_drifted: list[dict[str, Any]] = []
+    filtered = [
+        item
+        for item in report["deployments"]
+        if (not target_alias or item["target_alias"] == target_alias)
+        and (not skill_id or item["skill_id"] == skill_id)
+    ]
 
-    for item in report["deployments"]:
-        if target_alias and item["target_alias"] != target_alias:
-            continue
-        if skill_id and item["skill_id"] != skill_id:
-            continue
-        state = item["state"]
-        if state == "synced":
-            continue
-        if state == "drifted" and not force:
+    drifted_pairs: set[tuple[str, str]] = set()
+    for item in filtered:
+        if item["state"] == "drifted" and not force:
+            drifted_pairs.add((item["skill_id"], item["target_alias"]))
             skipped_drifted.append(
                 {
                     "skill_id": item["skill_id"],
@@ -761,18 +877,27 @@ def sync_deployments(
                     "hint": f"Use `skill-bunker pull-back {item['skill_id']} --from {item['target_alias']}` to keep target edits, or pass --force to overwrite.",
                 }
             )
+
+    synced_pairs: set[tuple[str, str]] = set()
+    for item in filtered:
+        pair = (item["skill_id"], item["target_alias"])
+        state = item["state"]
+        if state == "synced" or pair in synced_pairs:
+            continue
+        if pair in drifted_pairs and not force:
             continue
         if state in ("outdated", "missing", "drifted"):
             res = deploy_skill(
                 ws,
                 item["skill_id"],
                 item["target_alias"],
-                variant=item.get("variant"),
+                variant=item.get("active_variant") or item.get("variant"),
                 mode=item.get("mode"),
                 local_only=bool(item.get("local_only", False)),
                 trial=bool(item.get("trial", False)),
                 allow_high_risk=allow_high_risk,
             )
+            synced_pairs.add(pair)
             synced.append({"skill_id": item["skill_id"], "target_alias": item["target_alias"], "result": res})
 
     return {
@@ -791,6 +916,7 @@ def pull_back(
     apply: bool = False,
     exact_path: str | Path | None = None,
     sync_siblings: bool = False,
+    actor: str = "local",
 ) -> dict[str, Any]:
     """Preview diff between lab variant and deployed copy (intelligently selecting drifted path in multi-path targets)."""
     meta = _load_meta_or_raise(ws, skill_id)
@@ -879,17 +1005,21 @@ def pull_back(
                 synced_siblings.append(str(sib))
 
     # Refresh deployment record hash for the backported (and optionally sibling-synced) paths
-    deployments = _load_deployments(ws)
-    target_dir_str = str(target_dir)
-    for d in deployments:
-        if d.get("skill_id") == skill_id and d.get("target_alias") == target_alias:
-            dpath = str(d.get("target_path", ""))
-            if dpath == target_dir_str or dpath in synced_siblings:
-                d["variant"] = "custom"
-                d["source_hash"] = insp["dir_hash"]
-                d["deployed_hash"] = insp["dir_hash"]
-    _save_deployments(ws, deployments)
-    rebuild_index(ws)
+    with workspace_lock(ws.root):
+        deployments = _load_deployments(ws)
+        target_dir_str = str(target_dir)
+        for d in deployments:
+            if d.get("skill_id") == skill_id and d.get("target_alias") == target_alias:
+                dpath = str(d.get("target_path", ""))
+                if dpath == target_dir_str or dpath in synced_siblings:
+                    d["variant"] = "custom"
+                    d["source_hash"] = insp["dir_hash"]
+                    d["deployed_hash"] = insp["dir_hash"]
+        _save_deployments(ws, deployments)
+    rebuild_index(ws, only_skill_id=skill_id)
+    from .governance_service import record_audit_event
+
+    record_audit_event(ws, "deploy.pull_back", actor=actor, target=f"{skill_id}<-{target_alias}")
 
     return {
         "skill_id": skill_id,

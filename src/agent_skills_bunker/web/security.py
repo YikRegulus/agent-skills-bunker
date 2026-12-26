@@ -1,4 +1,4 @@
-"""Security layer for Web Workbench: local session token + CSRF Origin check, and enterprise team RBAC."""
+"""Security layer for local single-machine Web Workbench: session token, CSRF Origin check, and upload bounds."""
 
 from __future__ import annotations
 
@@ -7,48 +7,36 @@ import secrets
 from typing import Annotated
 from urllib.parse import urlparse
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, UploadFile, status
+
+from ..paths import WorkspacePaths
 
 SESSION_COOKIE_NAME = "bunker_session"
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
 
 @dataclass
 class AuthConfig:
-    mode: str = "local"  # "local" or "team"
     session_token: str = ""
-    admin_token: str = ""
     require_origin_check: bool = True
 
     def __post_init__(self) -> None:
-        if self.mode == "local" and not self.session_token:
+        if not self.session_token:
             self.session_token = secrets.token_hex(24)
 
 
 @dataclass
 class RequestIdentity:
-    role: str  # "admin" or "member"
-    actor: str
-
-
-def _get_auth_config(request: Request) -> AuthConfig:
-    return request.app.state.auth_config
+    actor: str = "local"
 
 
 def _is_local_origin(origin: str) -> bool:
     try:
-        parsed = urlparse(origin)
-        host = (parsed.hostname or "").lower()
+        host = (urlparse(origin).hostname or "").lower()
         return host in LOCAL_HOSTS
     except Exception:
         return False
-
-
-def _extract_actor(request: Request, role: str) -> str:
-    raw = (request.headers.get("x-bunker-actor") or "").strip()
-    if raw:
-        return raw[:64]
-    return "local" if request.app.state.auth_config.mode == "local" else role
 
 
 def _token_matches(provided: str, expected: str) -> bool:
@@ -58,10 +46,9 @@ def _token_matches(provided: str, expected: str) -> bool:
 
 
 def get_identity(request: Request) -> RequestIdentity:
-    cfg: AuthConfig = _get_auth_config(request)
+    cfg: AuthConfig = request.app.state.auth_config
 
-    # CSRF protection for state-changing calls in local mode
-    if cfg.mode == "local" and cfg.require_origin_check and request.method in ("POST", "PUT", "PATCH", "DELETE"):
+    if cfg.require_origin_check and request.method in ("POST", "PUT", "PATCH", "DELETE"):
         origin = request.headers.get("origin") or request.headers.get("referer")
         if origin and not _is_local_origin(origin):
             raise HTTPException(
@@ -73,41 +60,44 @@ def get_identity(request: Request) -> RequestIdentity:
     auth_header = request.headers.get("authorization") or ""
     if not header_token and auth_header.lower().startswith("bearer "):
         header_token = auth_header[7:].strip()
+
+    # If caller explicitly provided a header token, validate ONLY that header (never fall back to cookie)
+    if header_token:
+        if _token_matches(header_token, cfg.session_token):
+            return RequestIdentity(actor="local")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"error": "Invalid session token.", "code": "UNAUTHORIZED"},
+        )
+
     cookie_token = request.cookies.get(SESSION_COOKIE_NAME) or ""
-    query_token = request.query_params.get("token") or ""
-    candidate = header_token or cookie_token or query_token
-
-    if cfg.mode == "local":
-        if not _token_matches(candidate, cfg.session_token):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={"error": "Missing or invalid session token.", "code": "UNAUTHORIZED"},
-            )
-        return RequestIdentity(role="admin", actor=_extract_actor(request, "local"))
-
-    # Team mode: everyone can browse as member; admin token unlocks governance/write operations
-    admin_hdr = request.headers.get("x-bunker-admin-token") or candidate
-    if cfg.admin_token and _token_matches(admin_hdr, cfg.admin_token):
-        return RequestIdentity(role="admin", actor=_extract_actor(request, "admin"))
-    if not cfg.admin_token:
-        # Unconfigured admin token allows open intranet team usage
-        return RequestIdentity(role="admin", actor=_extract_actor(request, "member"))
-    return RequestIdentity(role="member", actor=_extract_actor(request, "member"))
+    if _token_matches(cookie_token, cfg.session_token):
+        return RequestIdentity(actor="local")
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail={"error": "Missing or invalid session token.", "code": "UNAUTHORIZED"},
+    )
 
 
 IdentityDep = Annotated[RequestIdentity, Depends(get_identity)]
+AdminDep = IdentityDep
 
 
-def require_admin(identity: IdentityDep) -> RequestIdentity:
-    if identity.role != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "error": "需要管理员口令（Admin Token）才能执行此操作。",
-                "code": "ADMIN_REQUIRED",
-            },
-        )
-    return identity
+def get_ws(request: Request) -> WorkspacePaths:
+    return request.app.state.workspace
 
 
-AdminDep = Annotated[RequestIdentity, Depends(require_admin)]
+async def read_bounded_upload(file: UploadFile, max_bytes: int = MAX_UPLOAD_BYTES) -> bytes:
+    """Stream-read an uploaded file with a hard byte cap."""
+    buf = bytearray()
+    while True:
+        chunk = await file.read(65536)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail={"error": f"上传文件超过最大允许体积（{max_bytes // (1024 * 1024)} MB）。", "code": "PAYLOAD_TOO_LARGE"},
+            )
+    return bytes(buf)

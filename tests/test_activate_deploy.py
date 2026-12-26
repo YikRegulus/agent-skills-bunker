@@ -23,7 +23,8 @@ from agent_skills_bunker.services.deploy_service import (
 )
 from agent_skills_bunker.services.doctor_service import run_doctor
 from agent_skills_bunker.services.init_service import init_workspace
-from agent_skills_bunker.services.library_service import import_local, review_risk
+from agent_skills_bunker.services.intake_service import import_local
+from agent_skills_bunker.services.library_service import review_risk
 
 
 class TestActivateDeployAndDoctor(unittest.TestCase):
@@ -76,11 +77,11 @@ class TestActivateDeployAndDoctor(unittest.TestCase):
         deactivate_skill(self.ws, all_skills=True)
         self.assertFalse(mount_path.exists())
         self.assertTrue((self.ws.skill_variant_dir("risky-tool", "custom") / "SKILL.md").is_file())
-        self.assertTrue((self.ws.agents_skills_dir / "bunker-intake-analyzer" / "SKILL.md").is_file())
+        self.assertTrue((self.ws.agents_skills_dir / "bunker-intake" / "SKILL.md").is_file())
 
         # Refusing to deactivate built-in bunker-* meta-skill
         with self.assertRaises(SkillBunkerError):
-            deactivate_skill(self.ws, "bunker-intake-analyzer")
+            deactivate_skill(self.ws, "bunker-intake")
 
         # Reviewing risk allows upstream activation too
         review_risk(self.ws, "risky-tool", approved=True, note="Audited manually")

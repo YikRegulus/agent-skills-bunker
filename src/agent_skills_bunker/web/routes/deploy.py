@@ -1,15 +1,11 @@
-"""Profiles, targets, project scanning, deploy/sync/undeploy/installed/pull-back, and pack sharing routes."""
+"""Profiles, targets, project scanning, and deploy/sync/undeploy/installed/pull-back routes."""
 
 from __future__ import annotations
 
-from pathlib import Path
-import tempfile
 from typing import Any
 
-from fastapi import APIRouter, File, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Request
 
-from ...paths import WorkspacePaths
 from ...services.deploy_service import (
     check_deployments,
     deploy_profile,
@@ -20,6 +16,7 @@ from ...services.deploy_service import (
     sync_deployments,
     target_add,
     target_add_project,
+    target_delete,
     target_init,
     target_list,
     undeploy_skill,
@@ -33,14 +30,11 @@ from ...services.profile_service import (
     export_curated,
     init_enterprise_profiles,
     list_profiles,
-    pack_export,
-    pack_import,
 )
 from ..schemas import (
     DeleteConfirmRequest,
     DeployProfileRequest,
     DeployRequest,
-    PackExportRequest,
     ProfileCreateRequest,
     ProfileEditRequest,
     PullBackRequest,
@@ -49,13 +43,9 @@ from ..schemas import (
     TargetAddRequest,
     UndeployRequest,
 )
-from ..security import AdminDep, IdentityDep
+from ..security import AdminDep, IdentityDep, get_ws as _ws
 
 router = APIRouter(prefix="/api/v1", tags=["deploy"])
-
-
-def _ws(request: Request) -> WorkspacePaths:
-    return request.app.state.workspace
 
 
 @router.get("/profiles")
@@ -158,16 +148,23 @@ def post_target_add_project(body: TargetAddProjectRequest, request: Request, ide
     return res
 
 
+@router.delete("/targets/{alias}")
+def delete_target_route(alias: str, request: Request, identity: AdminDep) -> dict[str, Any]:
+    ws = _ws(request)
+    res = target_delete(ws, alias)
+    record_audit_event(ws, "target.delete", actor=identity.actor, target=alias)
+    return res
+
+
 @router.post("/scan-project")
-def post_scan_project(body: ScanProjectRequest, _: IdentityDep) -> dict[str, Any]:
+def post_scan_project(body: ScanProjectRequest, _: AdminDep) -> dict[str, Any]:
     return scan_project(body.project_dir)
 
 
 @router.post("/deploy")
 def post_deploy(body: DeployRequest, request: Request, identity: AdminDep) -> dict[str, Any]:
-    ws = _ws(request)
-    res = deploy_skill(
-        ws,
+    return deploy_skill(
+        _ws(request),
         body.skill_id,
         body.target_alias,
         variant=body.variant,
@@ -175,9 +172,8 @@ def post_deploy(body: DeployRequest, request: Request, identity: AdminDep) -> di
         local_only=body.local_only,
         trial=body.trial,
         allow_high_risk=body.allow_high_risk,
+        actor=identity.actor,
     )
-    record_audit_event(ws, "deploy.skill", actor=identity.actor, target=f"{body.skill_id}->{body.target_alias}")
-    return res
 
 
 @router.post("/deploy-profile")
@@ -190,6 +186,7 @@ def post_deploy_profile(body: DeployProfileRequest, request: Request, identity: 
         mode=body.mode,
         local_only=body.local_only,
         allow_high_risk=body.allow_high_risk,
+        actor=identity.actor,
     )
     record_audit_event(ws, "deploy.profile", actor=identity.actor, target=f"{body.profile_name}->{body.target_alias}")
     return res
@@ -197,10 +194,7 @@ def post_deploy_profile(body: DeployProfileRequest, request: Request, identity: 
 
 @router.post("/undeploy")
 def post_undeploy(body: UndeployRequest, request: Request, identity: AdminDep) -> dict[str, Any]:
-    ws = _ws(request)
-    res = undeploy_skill(ws, body.skill_id, body.target_alias, force=body.force)
-    record_audit_event(ws, "deploy.undeploy", actor=identity.actor, target=f"{body.skill_id}@{body.target_alias}")
-    return res
+    return undeploy_skill(_ws(request), body.skill_id, body.target_alias, force=body.force, actor=identity.actor)
 
 
 @router.get("/installed")
@@ -230,40 +224,22 @@ def post_sync(
 
 @router.post("/pull-back")
 def post_pull_back(body: PullBackRequest, request: Request, identity: AdminDep) -> dict[str, Any]:
-    ws = _ws(request)
-    res = pull_back(
-        ws,
+    return pull_back(
+        _ws(request),
         body.skill_id,
         body.target_alias,
         apply=body.apply,
         exact_path=body.exact_path,
         sync_siblings=body.sync_siblings,
+        actor=identity.actor,
     )
-    if body.apply:
-        record_audit_event(ws, "deploy.pull_back", actor=identity.actor, target=f"{body.skill_id}<-{body.target_alias}")
-    return res
 
 
 @router.post("/export-curated")
-def post_export_curated(request: Request, _: AdminDep, profile: str = "curated-all") -> dict[str, Any]:
-    return export_curated(_ws(request), profile_name=profile)
-
-
-@router.post("/pack/export")
-def post_pack_export(body: PackExportRequest, request: Request, _: IdentityDep) -> FileResponse:
-    ws = _ws(request)
-    out = ws.dist_dir / f"pack-{body.profile_name}.json"
-    res = pack_export(ws, body.profile_name, output_path=out, pack_title=body.pack_title, author=body.author)
-    return FileResponse(res["output_path"], filename=Path(res["output_path"]).name, media_type="application/json")
-
-
-@router.post("/pack/import")
-async def post_pack_import(request: Request, identity: AdminDep, file: UploadFile = File(...), force: bool = False) -> dict[str, Any]:
-    ws = _ws(request)
-    raw = await file.read()
-    with tempfile.TemporaryDirectory(prefix="bunker_pack_") as tmp:
-        ppath = Path(tmp) / (file.filename or "pack.json")
-        ppath.write_bytes(raw)
-        res = pack_import(ws, ppath, force=force)
-    record_audit_event(ws, "pack.import", actor=identity.actor, target=file.filename or "pack.json")
-    return res
+def post_export_curated(
+    request: Request,
+    _: AdminDep,
+    profile: str = "curated-all",
+    skill_id: str | None = None,
+) -> dict[str, Any]:
+    return export_curated(_ws(request), profile_name=profile, skill_id=skill_id)

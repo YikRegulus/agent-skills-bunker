@@ -51,12 +51,9 @@ VALID_SKILL_TYPES = (
 )
 
 BUILTIN_META_SKILLS = (
-    "bunker-bootstrap",
-    "bunker-intake-analyzer",
-    "bunker-trial-evaluator",
-    "bunker-skill-customizer",
-    "bunker-distributor",
-    "bunker-skill-recommender",
+    "bunker-intake",
+    "bunker-craft",
+    "bunker-dispatch",
 )
 
 RISK_ORDER = {"unknown": 0, "low": 1, "medium": 2, "high": 3}
@@ -121,3 +118,10 @@ def category_matches(skill_category: str, pattern: str) -> bool:
         prefix = pat.rstrip("/")
         return cat == prefix or cat.startswith(prefix + "/")
     return cat == pat or cat.startswith(pat + "/")
+
+
+def active_variant_section(meta: dict[str, Any], section: str) -> dict[str, Any]:
+    """Return the active variant block (falling back to upstream/custom) for security/metrics/environment."""
+    block = meta.get(section) or {}
+    v = meta.get("active_variant", "upstream")
+    return block.get(v) or block.get("upstream") or block.get("custom") or {}

@@ -12,21 +12,19 @@ from agent_skills_bunker.fs_utils import atomic_write_text
 from agent_skills_bunker.models import DuplicateSkillError
 from agent_skills_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePaths
 from agent_skills_bunker.services.init_service import init_workspace
-from agent_skills_bunker.services.library_service import (
-    check_updates,
+from agent_skills_bunker.services.intake_service import (
+    add_skill,
     create_new_skill,
-    export_catalog_brief,
     import_git,
     import_local,
     ingest_skills,
     parse_url_source,
-    prune_rejected,
     scan_git,
+)
+from agent_skills_bunker.services.library_service import (
+    check_updates,
+    export_catalog_brief,
     update_meta,
-    wish_add,
-    wish_import_all,
-    wish_list,
-    wish_remove,
 )
 
 
@@ -152,46 +150,20 @@ class TestIntakeAndDedup(unittest.TestCase):
         r = parse_url_source("https://github.com/org/repo")
         self.assertEqual(r["kind"], "github_repo")
 
-    def test_ingest_from_external_dir_and_wishlist_and_prune(self) -> None:
+    def test_ingest_from_external_dir_and_unified_add(self) -> None:
         ext_dir = self.tmp_dir / "old_global"
         self._make_local_skill(ext_dir / "legacy-helper", "legacy-helper", "Old global skill.")
         res_ing = ingest_skills(self.ws, from_path=ext_dir)
         self.assertEqual(res_ing["imported_count"], 1)
 
-        # Wishlist add / list / import-all
+        # Unified add_skill auto-detects local dir and text
         w_skill = self._make_local_skill(self.tmp_dir / "wished_skill", "wished-skill", "Wished skill content.")
-        wish_add(self.ws, str(w_skill), note="Looks promising", category="work/research-info")
-        self.assertEqual(len(wish_list(self.ws)), 1)
-        w_imp = wish_import_all(self.ws)
-        self.assertEqual(w_imp["imported_count"], 1)
-        self.assertEqual(len(wish_list(self.ws)), 0)
+        r_add = add_skill(self.ws, str(w_skill), category="work/research-info")
+        self.assertEqual(r_add["id"], "wished-skill")
 
-        # Add & remove wishlist item
-        wish_add(self.ws, "https://example.com/SKILL.md", note="test")
-        wish_remove(self.ws, "1")
-        self.assertEqual(len(wish_list(self.ws)), 0)
-
-        # Prune rejected skill preserves meta + reports + dedup hash
-        update_meta(self.ws, "legacy-helper", status="rejected")
-        dry = prune_rejected(self.ws, dry_run=True)
-        self.assertEqual(dry["pruned_count"], 1)
-        self.assertTrue(self.ws.skill_variant_dir("legacy-helper", "upstream").exists())
-
-        pruned = prune_rejected(self.ws, dry_run=False)
-        self.assertEqual(pruned["pruned_count"], 1)
-        self.assertFalse(self.ws.skill_variant_dir("legacy-helper", "upstream").exists())
-        self.assertTrue(self.ws.skill_meta("legacy-helper").is_file())
-        self.assertTrue((self.ws.skill_reports_dir("legacy-helper") / "analysis.md").is_file())
-
-        # Re-importing the pruned skill still triggers DuplicateSkillError (memory preserved!)
-        with self.assertRaises(DuplicateSkillError):
-            import_local(self.ws, ext_dir / "legacy-helper")
-
-        # Catalog brief includes active & rejected pitfalls
-        create_new_skill(self.ws, "my-original", description="Original skill", category="life/daily-planning")
+        create_new_skill(self.ws, "my-original", description="Original skill", category="work/research-info")
         brief = export_catalog_brief(self.ws)
-        self.assertEqual(brief["skill_count"], 2)  # wished-skill + my-original
-        self.assertEqual(len(brief["rejected_pitfalls"]), 1)
+        self.assertEqual(brief["skill_count"], 3)
 
 
 if __name__ == "__main__":

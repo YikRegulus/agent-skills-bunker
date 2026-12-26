@@ -1,4 +1,4 @@
-"""Hybrid Profiles (explicit + hierarchical category prefix rules), curated export + ATTRIBUTIONS, and Skill Pack sharing."""
+"""Hybrid Profiles (explicit + hierarchical category prefix rules) and curated export + ATTRIBUTIONS."""
 
 from __future__ import annotations
 
@@ -10,16 +10,15 @@ import uuid
 
 from ..analyzer import compute_budget, detect_collisions
 from ..auditor import check_local_cli_availability
-from ..fs_utils import atomic_write_json, atomic_write_text, copy_directory, read_json, remove_mount
-from ..models import DuplicateSkillError, SkillBunkerError, category_matches, now_iso, slugify
+from ..fs_utils import atomic_write_json, atomic_write_text, copy_directory, read_json, read_json_strict, remove_mount
+from ..models import SkillBunkerError, category_matches, now_iso, slugify
 from ..paths import WorkspacePaths
 from ..templates import default_bunker_config, default_enterprise_profiles, default_profiles_config
 from .activate_service import enforce_security_gate
 from .index_service import load_all_metas
-from .library_service import import_git, import_local, import_npx, import_url, update_meta
 
 
-BUILTIN_PROFILES = frozenset({"curated-all", "life-assistant", "work-essentials", "engineering-core"})
+BUILTIN_PROFILES = frozenset({"curated-all", "work-essentials", "engineering-core"})
 
 
 def load_profiles(ws: WorkspacePaths) -> dict[str, Any]:
@@ -47,25 +46,23 @@ def _save_profiles(ws: WorkspacePaths, profiles: dict[str, Any]) -> None:
     atomic_write_json(ws.profiles_config, {"profiles": profiles})
 
 
-def _snapshot_profiles_to_trash(ws: WorkspacePaths, profile_name: str) -> str | None:
-    if not ws.profiles_config.is_file():
-        return None
+def _snapshot_profiles_to_trash(ws: WorkspacePaths, profile_name: str, profile_cfg: dict[str, Any]) -> str:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     trash_id = f"profile-delete-{slugify(profile_name)}-{stamp}-{uuid.uuid4().hex[:6]}"
     entry_dir = ws.trash_dir / trash_id
     payload_dir = entry_dir / "payload"
     payload_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ws.profiles_config, payload_dir / "profiles.json")
+    atomic_write_json(payload_dir / "profile.json", {"name": profile_name, "config": profile_cfg})
     manifest = {
         "trash_id": trash_id,
         "action": "profile-delete",
         "skill_id": profile_name,
         "original_path": str(ws.profiles_config.resolve()),
         "is_file": True,
-        "file_name": "profiles.json",
+        "file_name": "profile.json",
         "was_link_mount": False,
         "link_target": "",
-        "size_bytes": ws.profiles_config.stat().st_size,
+        "size_bytes": (payload_dir / "profile.json").stat().st_size,
         "created_at": now_iso(),
         "metadata": {"deleted_profile": profile_name},
     }
@@ -205,9 +202,10 @@ def delete_profile(
     name: str,
     *,
     confirm_name: str | None = None,
+    dry_run: bool = False,
     force_builtin: bool = False,
 ) -> dict[str, Any]:
-    """Conservatively delete a Profile: dry-run preview, exact name confirm, builtin lock, and .trash/ snapshot backup."""
+    """Soft-delete a Profile (saves single profile JSON into vault/.trash/ for reliable restore)."""
     profiles = load_profiles(ws)
     if name not in profiles:
         raise SkillBunkerError(f"Profile not found: `{name}`.")
@@ -215,7 +213,7 @@ def delete_profile(
     is_builtin = name in BUILTIN_PROFILES
     resolved = resolve_profile(ws, name)
 
-    if confirm_name is None:
+    if dry_run:
         return {
             "dry_run": True,
             "deleted": False,
@@ -223,12 +221,10 @@ def delete_profile(
             "is_builtin": is_builtin,
             "resolved_skill_count": len(resolved["skills"]),
             "requires_exact_confirm": name,
-            "hint": (
-                f"仅预览未删除。确认删除 Profile `{name}`（会先备份 profiles.json 到 vault/.trash/），请传入 `--confirm {name}`。"
-            ),
+            "hint": f"仅预览未删除。执行 `profile delete {name}` 将可恢复移入 vault/.trash/。",
         }
 
-    if confirm_name != name:
+    if confirm_name is not None and confirm_name != name:
         raise SkillBunkerError(
             f"确认名称不匹配：需要精确输入 Profile 名称 `{name}`，实际收到 `{confirm_name}`。未删除。"
         )
@@ -237,7 +233,7 @@ def delete_profile(
             f"`{name}` 是内置预设 Profile，默认受保护防误删。如确实要移除请加 `--force-builtin`。"
         )
 
-    backup_trash_id = _snapshot_profiles_to_trash(ws, name)
+    backup_trash_id = _snapshot_profiles_to_trash(ws, name, profiles[name])
     profiles.pop(name, None)
     _save_profiles(ws, profiles)
     return {
@@ -286,19 +282,29 @@ def resolve_profile(ws: WorkspacePaths, profile_name: str) -> dict[str, Any]:
     m_statuses = set(match_cfg.get("statuses") or [])
     m_categories = list(match_cfg.get("categories") or [])
     m_tags = {t.lower() for t in (match_cfg.get("tags") or [])}
+    m_roles = {r.lower() for r in (match_cfg.get("roles") or [])}
 
-    if m_statuses or m_categories or m_tags:
+    if m_statuses or m_categories or m_tags or m_roles:
         for sid, m in sorted(all_metas.items()):
             if sid in exclude_set or sid in selected_ids:
                 continue
             if m_statuses and m.get("status") not in m_statuses:
                 continue
-            if m_categories and not any(category_matches(m.get("category", ""), pat) for pat in m_categories):
+            role_matched = False
+            if m_roles:
+                skill_roles = {r.lower() for r in ((m.get("governance") or {}).get("roles") or [])}
+                role_matched = bool(m_roles & skill_roles)
+            cat_matched = (not m_categories) or any(category_matches(m.get("category", ""), pat) for pat in m_categories)
+            tag_matched = (not m_tags) or bool(m_tags & {t.lower() for t in (m.get("tags") or [])})
+            if m_roles and role_matched:
+                selected_ids.append(sid)
                 continue
-            if m_tags:
-                skill_tags = {t.lower() for t in (m.get("tags") or [])}
-                if not (m_tags & skill_tags):
-                    continue
+            if m_categories and not cat_matched:
+                continue
+            if m_tags and not tag_matched:
+                continue
+            if not m_categories and not m_tags and m_roles and not role_matched:
+                continue
             selected_ids.append(sid)
 
     skills: list[dict[str, Any]] = []
@@ -323,19 +329,22 @@ def resolve_profile(ws: WorkspacePaths, profile_name: str) -> dict[str, Any]:
 
 def check_profile(ws: WorkspacePaths, profile_name: str) -> dict[str, Any]:
     """Run integrated health check (security, 3-tier token budget, trigger collisions, local CLI deps) on a Profile."""
+    from .governance_service import get_policy
+
     resolved = resolve_profile(ws, profile_name)
-    bunker_cfg = read_json(ws.bunker_config, default_bunker_config()) or default_bunker_config()
+    bunker_cfg = read_json(ws.bunker_config, default_bunker_config())
+    pol = get_policy(ws)
     metas = [item["meta"] for item in resolved["skills"]]
 
     budget = compute_budget(
         metas,
         single_desc_warn=int(bunker_cfg.get("single_description_token_warn", 150)),
-        total_metadata_warn=int(bunker_cfg.get("profile_metadata_token_warn", 2500)),
+        total_metadata_warn=int(pol.get("max_profile_metadata_tokens", 2500)),
     )
     collisions = detect_collisions(
         metas,
         warn_threshold=float(bunker_cfg.get("collision_jaccard_warn", 0.25)),
-        high_threshold=float(bunker_cfg.get("collision_jaccard_high", 0.45)),
+        high_threshold=float(pol.get("max_collision_jaccard", 0.45)),
     )
 
     high_risk_skills: list[str] = []
@@ -380,12 +389,24 @@ def export_curated(
     ws: WorkspacePaths,
     *,
     profile_name: str = "curated-all",
+    skill_id: str | None = None,
     out_dir: str | Path | None = None,
     clean: bool = True,
     allow_high_risk: bool = False,
 ) -> dict[str, Any]:
-    """Export flattened curated skill folders + ATTRIBUTIONS.md for offline archiving or external sync workflows."""
-    resolved = resolve_profile(ws, profile_name)
+    """Export flattened curated skill folders (profile or single skill) + ATTRIBUTIONS.md."""
+    from .governance_service import enforce_enterprise_export_policy, get_policy
+    from .library_service import _load_meta_or_raise
+
+    pol = get_policy(ws)
+    eff_allow_high = False if (pol.get("mode") == "enterprise" and pol.get("block_high_risk_override")) else allow_high_risk
+
+    if skill_id:
+        m = _load_meta_or_raise(ws, skill_id)
+        v = m.get("active_variant", "upstream")
+        resolved = {"name": f"skill:{skill_id}", "skills": [{"id": skill_id, "variant": v, "meta": m}]}
+    else:
+        resolved = resolve_profile(ws, profile_name)
     dest = Path(out_dir).expanduser().resolve() if out_dir else (ws.dist_dir / "curated").resolve()
     if clean and dest.exists():
         remove_mount(dest)
@@ -405,9 +426,16 @@ def export_curated(
         sid = item["id"]
         v = item["variant"]
         m = item["meta"]
-        enforce_security_gate(ws, m, v, allow_high_risk=allow_high_risk)
+        insp = enforce_security_gate(ws, m, v, allow_high_risk=eff_allow_high)
+        enforce_enterprise_export_policy(ws, m, v, policy=pol, live_hash=insp["dir_hash"])
         src_dir = ws.skill_variant_dir(sid, v)
         copy_directory(src_dir, dest / sid)
+        # Preserve LICENSE/NOTICE files if present at skill root or sibling upstream/
+        up_dir = ws.skill_variant_dir(sid, "upstream")
+        if v != "upstream" and up_dir.is_dir():
+            for lic_name in ("LICENSE", "LICENSE.md", "LICENSE.txt", "NOTICE", "NOTICE.md", "COPYING"):
+                if (up_dir / lic_name).is_file() and not (dest / sid / lic_name).exists():
+                    shutil.copy2(up_dir / lic_name, dest / sid / lic_name)
 
         src = m.get("source") or {}
         src_ref = src.get("url") or src.get("package") or src.get("type", "local")
@@ -423,124 +451,4 @@ def export_curated(
         "exported_count": len(exported),
         "exported": exported,
         "attributions_file": str(attr_path),
-    }
-
-
-def pack_export(
-    ws: WorkspacePaths,
-    profile_name: str,
-    *,
-    output_path: str | Path,
-    pack_title: str = "",
-    author: str = "",
-) -> dict[str, Any]:
-    """Export a copyright-safe declarative Skill Pack JSON manifest (sources, notes, ratings, caveats — NO 3rd-party code)."""
-    resolved = resolve_profile(ws, profile_name)
-    items: list[dict[str, Any]] = []
-
-    for entry in resolved["skills"]:
-        m = entry["meta"]
-        src = m.get("source") or {}
-        items.append(
-            {
-                "id": m["id"],
-                "name": m.get("name", m["id"]),
-                "category": m.get("category", "other/uncategorized"),
-                "tags": m.get("tags", []),
-                "summary": m.get("summary", ""),
-                "eval_level": m.get("eval_level", "L0"),
-                "rating": m.get("rating") or {},
-                "applicability": m.get("applicability") or {},
-                "caveats": m.get("caveats", []),
-                "source": {
-                    "type": src.get("type", "local"),
-                    "url": src.get("url", ""),
-                    "package": src.get("package", ""),
-                    "subpath": src.get("subpath", ""),
-                    "ref": src.get("ref", ""),
-                    "license": src.get("license", "Unknown"),
-                },
-            }
-        )
-
-    pack = {
-        "schema_version": 1,
-        "kind": "skill-bunker-pack",
-        "title": pack_title or f"Skill Pack: {profile_name}",
-        "description": resolved["description"],
-        "author": author,
-        "exported_at": now_iso(),
-        "skill_count": len(items),
-        "skills": items,
-    }
-    out = Path(output_path).expanduser().resolve()
-    atomic_write_json(out, pack)
-    return {"output_path": str(out), "skill_count": len(items), "title": pack["title"]}
-
-
-def pack_import(ws: WorkspacePaths, pack_path: str | Path, *, force: bool = False) -> dict[str, Any]:
-    """Import a shared Skill Pack manifest by fetching each skill from its original upstream source and applying curated metadata."""
-    path = Path(pack_path).expanduser().resolve()
-    data = read_json(path)
-    if not isinstance(data, dict) or data.get("kind") != "skill-bunker-pack":
-        raise SkillBunkerError(f"Invalid Skill Pack manifest: {path}")
-
-    imported: list[dict[str, Any]] = []
-    skipped: list[dict[str, Any]] = []
-    failed: list[dict[str, Any]] = []
-
-    for item in data.get("skills", []):
-        src = item.get("source") or {}
-        stype = src.get("type", "")
-        desired_id = item.get("id")
-        try:
-            if stype == "git" and src.get("url"):
-                res = import_git(
-                    ws,
-                    src["url"],
-                    subpath=src.get("subpath") or None,
-                    ref=src.get("ref") or None,
-                    skill_id=desired_id,
-                    category=item.get("category"),
-                    force=force,
-                )
-                actual_id = res["imported"][0]["id"]
-            elif stype == "url" and src.get("url"):
-                res = import_url(ws, src["url"], skill_id=desired_id, category=item.get("category"), force=force)
-                actual_id = res["id"]
-            elif stype == "npx" and src.get("package"):
-                res = import_npx(ws, src["package"], skill_id=desired_id, category=item.get("category"), force=force)
-                actual_id = res["imported"][0]["id"]
-            elif stype == "local" and src.get("url") and Path(src["url"]).exists():
-                res = import_local(ws, src["url"], skill_id=desired_id, category=item.get("category"), force=force)
-                actual_id = res["id"]
-            else:
-                failed.append({"id": desired_id, "error": f"Unsupported or unreachable source: {src}"})
-                continue
-
-            # Inherit curated metadata from the pack (keep status as analyzed so user still reviews locally)
-            update_meta(
-                ws,
-                actual_id,
-                summary=item.get("summary") or None,
-                category=item.get("category") or None,
-                tags=item.get("tags") or None,
-                applicability=item.get("applicability") or None,
-                caveats=item.get("caveats") or None,
-                notes=f"Imported from Skill Pack: {data.get('title', path.name)}",
-            )
-            imported.append({"id": actual_id, "from_pack_id": desired_id})
-        except DuplicateSkillError as exc:
-            skipped.append({"id": desired_id, "duplicate_of": exc.details.get("duplicate_of")})
-        except Exception as exc:
-            failed.append({"id": desired_id, "error": str(exc)})
-
-    return {
-        "pack_title": data.get("title", path.name),
-        "imported_count": len(imported),
-        "skipped_count": len(skipped),
-        "failed_count": len(failed),
-        "imported": imported,
-        "skipped": skipped,
-        "failed": failed,
     }

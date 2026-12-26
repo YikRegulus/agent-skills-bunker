@@ -19,15 +19,15 @@ from agent_skills_bunker.paths import GLOBAL_CONFIG_ENV, HOME_ENV, WorkspacePath
 from agent_skills_bunker.services.activate_service import activate_skill, deactivate_skill
 from agent_skills_bunker.services.deploy_service import deploy_skill, list_installed, target_add
 from agent_skills_bunker.services.init_service import init_workspace
-from agent_skills_bunker.services.library_service import (
-    backup_vault,
+from agent_skills_bunker.services.intake_service import (
     import_git,
     import_local,
     import_text,
     import_url,
     scan_git,
-    update_meta,
 )
+from agent_skills_bunker.services.library_service import update_meta
+from agent_skills_bunker.services.trash_service import backup_vault
 from agent_skills_bunker.templates import META_SKILLS
 
 
@@ -95,7 +95,7 @@ class TestZeroGitBootstrap(unittest.TestCase):
         )
         self.assertIn("skill-bunker ", proc.stdout)
 
-        # All 6 root .agents/skills/bunker-*/SKILL.md match templates.META_SKILLS
+        # All 3 root .agents/skills/bunker-*/SKILL.md match templates.META_SKILLS
         for name, expected in META_SKILLS.items():
             p = repo_root / ".agents" / "skills" / name / "SKILL.md"
             self.assertTrue(p.is_file(), f"Missing root meta-skill: {p}")
@@ -104,9 +104,9 @@ class TestZeroGitBootstrap(unittest.TestCase):
     def test_nested_vault_auto_discovery_and_zero_switch_activation(self) -> None:
         # Simulate an unzipped release folder with skill_bunker.py + .agents/skills/bunker-*
         unzip_dir = self.tmp_dir / "skill-bunker-unzipped"
-        (unzip_dir / ".agents" / "skills" / "bunker-bootstrap").mkdir(parents=True)
+        (unzip_dir / ".agents" / "skills" / "bunker-intake").mkdir(parents=True)
         atomic_write_text(unzip_dir / "skill_bunker.py", "# mock launcher\n")
-        atomic_write_text(unzip_dir / ".agents" / "skills" / "bunker-bootstrap" / "SKILL.md", "---\nname: bunker-bootstrap\ndescription: x\n---\n")
+        atomic_write_text(unzip_dir / ".agents" / "skills" / "bunker-intake" / "SKILL.md", "---\nname: bunker-intake\ndescription: x\n---\n")
 
         vault_dir = unzip_dir / "vault"
         init_workspace(vault_dir)
@@ -128,7 +128,7 @@ class TestZeroGitBootstrap(unittest.TestCase):
 
         deactivate_skill(ws, all_skills=True)
         self.assertFalse(Path(act["mount_path"]).exists())
-        self.assertTrue((unzip_dir / ".agents" / "skills" / "bunker-bootstrap" / "SKILL.md").is_file())
+        self.assertTrue((unzip_dir / ".agents" / "skills" / "bunker-intake" / "SKILL.md").is_file())
 
     def test_import_local_zip_single_and_multi(self) -> None:
         vault = self.tmp_dir / "vault"
@@ -211,7 +211,7 @@ class TestZeroGitBootstrap(unittest.TestCase):
         )
         self.assertEqual(r_txt["id"], "meeting-polisher")
 
-        # Update pinned, pairs_with, conflicts_with -> auto-refreshes dashboard.html!
+        # Update pinned, pairs_with, conflicts_with -> auto-refreshes catalog.json!
         update_meta(
             ws,
             "meeting-polisher",
@@ -220,19 +220,18 @@ class TestZeroGitBootstrap(unittest.TestCase):
             pairs_with=["docx"],
             conflicts_with=["old-memo"],
         )
-        dash_html = ws.dashboard_html.read_text(encoding="utf-8")
-        self.assertIn("meeting-polisher", dash_html)
-        self.assertIn("把杂乱会议记录整理成清晰纪要和待办", dash_html)
-        self.assertIn("global-all", dash_html)
+        catalog_text = ws.catalog_json.read_text(encoding="utf-8")
+        self.assertIn("meeting-polisher", catalog_text)
+        self.assertIn("把杂乱会议记录整理成清晰纪要和待办", catalog_text)
 
-        # Deploy to custom target & verify reverse lookup `installed` + live dashboard badge
+        # Deploy to custom target & verify reverse lookup `installed` + live catalog badge
         tgt_dir = self.tmp_dir / "my_proj" / ".agents" / "skills"
         target_add(ws, "my-proj", [str(tgt_dir)])
         deploy_skill(ws, "meeting-polisher", "my-proj")
         ins = list_installed(ws, target_alias="my-proj")
         self.assertEqual(ins["target_count"], 1)
         self.assertEqual(ins["targets"][0]["skill_count"], 1)
-        self.assertIn("my-proj", ws.dashboard_html.read_text(encoding="utf-8"))
+        self.assertIn("my-proj", ws.catalog_json.read_text(encoding="utf-8"))
 
         # Secret-free backup excludes config/llm.local.json and includes RESTORE_CHECKLIST.md
         atomic_write_text(ws.config_dir / "llm.local.json", '{"api_key": "sk-SUPER-SECRET"}\n')

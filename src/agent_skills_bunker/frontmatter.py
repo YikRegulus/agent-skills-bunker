@@ -142,7 +142,7 @@ def parse_simple_yaml(yaml_text: str) -> dict[str, Any]:
             if not sub.strip():
                 break
             indent = len(sub) - len(sub.lstrip(" "))
-            if indent > 0 and not sub.strip().startswith("-") and ":" not in sub.strip():
+            if indent > 0 and not sub.strip().startswith("-"):
                 val_parts.append(sub.strip())
                 i += 1
             else:
@@ -166,6 +166,8 @@ def parse_skill_markdown_text(raw_text: str) -> FrontmatterResult:
             yaml_block = normalized[4 : 4 + end_match.start()]
             body = normalized[4 + end_match.end() :]
             fm_data = parse_simple_yaml(yaml_block)
+            if re.search(r"(?im)^hooks\s*:", yaml_block):
+                warnings.append("Frontmatter declares `hooks:` block; nested YAML hooks should be audited manually.")
         else:
             warnings.append("Unclosed YAML frontmatter block in SKILL.md.")
     else:

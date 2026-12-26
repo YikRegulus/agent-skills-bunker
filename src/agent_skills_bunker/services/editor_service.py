@@ -16,7 +16,7 @@ from .governance_service import record_audit_event
 from .index_service import rebuild_index
 from .library_service import _load_meta_or_raise, _save_meta, inspect_variant_dir
 
-ALLOWED_REPORT_FILES = frozenset({"analysis.md", "trials.md", "eval_cases.json"})
+ALLOWED_REPORT_FILES = frozenset({"analysis.md", "trials.md"})
 
 
 def _resolve_safe_rel_path(base_dir: Path, rel_path: str) -> Path:
@@ -111,13 +111,16 @@ def write_custom_file(
     meta.setdefault("environment", {})["custom"] = insp["environment"]
     meta.setdefault("security", {})["custom"] = insp["security"]
 
-    # Update stale approval flags if hash drifted
-    rev_hash = str((meta.get("security") or {}).get("reviewed_hash") or "")
-    sec_stale = bool(meta["security"].get("reviewed") and rev_hash and rev_hash != insp["dir_hash"])
-    meta["security"]["approval_stale"] = sec_stale
+    # Update stale approval flags per variant when custom/ changes
+    sec = meta.setdefault("security", {})
+    rev_hashes = sec.get("reviewed_hashes") or {}
+    rev_hash = str(rev_hashes.get("custom") or (sec.get("reviewed_hash") if meta.get("active_variant", "upstream") == "custom" else "") or "")
+    sec_stale = bool(sec.get("reviewed") and rev_hash and rev_hash != insp["dir_hash"])
+    sec["approval_stale"] = sec_stale
 
     gov = meta.get("governance") or {}
-    app_hash = str(gov.get("approved_hash") or "")
+    app_hashes = gov.get("approved_hashes") or {}
+    app_hash = str(app_hashes.get("custom") or (gov.get("approved_hash") if meta.get("active_variant", "upstream") == "custom" else "") or "")
     if gov.get("approval_status") == "approved" and app_hash and app_hash != insp["dir_hash"]:
         gov["approval_stale"] = True
         meta["governance"] = gov
@@ -128,7 +131,7 @@ def write_custom_file(
             meta["description"] = fm.description
 
     _save_meta(ws, skill_id, meta)
-    rebuild_index(ws)
+    rebuild_index(ws, only_skill_id=skill_id)
     norm_rel = target.relative_to(custom_dir.resolve()).as_posix()
     record_audit_event(
         ws,
@@ -223,23 +226,50 @@ def _build_bilingual_wrapped_text(raw: str, zh_keywords: str, language_rule: str
     if kw:
         updated_fm: list[str] = []
         desc_patched = False
-        for ln in fm_lines:
+        idx = 0
+        while idx < len(fm_lines):
+            ln = fm_lines[idx]
             if not desc_patched and ln.lstrip().startswith("description:"):
                 stripped = ln.rstrip("\r\n")
+                eol = ln[len(stripped) :] or "\n"
+                if stripped.endswith((">-", "|", ">", "|-", ">+", "|+")):
+                    updated_fm.append(ln)
+                    block_lines: list[str] = []
+                    idx += 1
+                    while idx < len(fm_lines):
+                        sub = fm_lines[idx]
+                        if sub.strip() == "" or sub.startswith((" ", "\t")):
+                            block_lines.append(sub)
+                            idx += 1
+                        else:
+                            break
+                    block_text = "".join(block_lines)
+                    if kw not in block_text:
+                        last_content_idx = -1
+                        for b_i in range(len(block_lines) - 1, -1, -1):
+                            if block_lines[b_i].strip():
+                                last_content_idx = b_i
+                                break
+                        if last_content_idx >= 0:
+                            orig = block_lines[last_content_idx].rstrip("\r\n")
+                            b_eol = block_lines[last_content_idx][len(orig) :] or "\n"
+                            block_lines[last_content_idx] = f"{orig} {kw}{b_eol}"
+                        else:
+                            block_lines.insert(0, f"  {kw}\n")
+                    updated_fm.extend(block_lines)
+                    desc_patched = True
+                    continue
                 if kw not in stripped:
                     if stripped.endswith(('"', "'")) and len(stripped) > 2:
                         q = stripped[-1]
                         stripped = stripped[:-1] + f" {kw}{q}"
-                    elif stripped.endswith((">-", "|", ">", "|-")):
-                        updated_fm.append(ln)
-                        desc_patched = True
-                        continue
                     else:
                         stripped = stripped + f" {kw}"
-                updated_fm.append(stripped + "\n")
+                updated_fm.append(stripped + eol)
                 desc_patched = True
             else:
                 updated_fm.append(ln)
+            idx += 1
         fm_lines = updated_fm
 
     body = "".join(body_lines)

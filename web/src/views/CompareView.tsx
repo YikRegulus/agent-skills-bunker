@@ -1,19 +1,17 @@
 import React, { useEffect, useState } from "react";
-import { GitCompare, Save, Sparkles } from "lucide-react";
-import { apiRequest } from "../api/client";
+import { GitCompare, Save } from "lucide-react";
+import { apiRequest, runWithNotify } from "../api/client";
 import { Badge } from "../components/Badge";
-import type { JobRecord, SkillMeta } from "../types";
+import type { SkillMeta } from "../types";
 
 interface Props {
   skills: SkillMeta[];
   initialSelected: string[];
-  isAdmin: boolean;
   onChanged: () => void;
-  onTrackJob: (job: JobRecord) => void;
   onNotify: (msg: string, tone?: "ok" | "error") => void;
 }
 
-export const CompareView: React.FC<Props> = ({ skills, initialSelected, isAdmin, onChanged, onTrackJob, onNotify }) => {
+export const CompareView: React.FC<Props> = ({ skills, initialSelected, onChanged, onNotify }) => {
   const [picked, setPicked] = useState<string[]>(initialSelected);
   const [slug, setSlug] = useState("");
   const [result, setResult] = useState<any>(null);
@@ -39,49 +37,36 @@ export const CompareView: React.FC<Props> = ({ skills, initialSelected, isAdmin,
     }
   }, [initialSelected]);
 
-  const runCompare = async (save = false) => {
+  const runCompare = (save = false) => {
     if (picked.length < 2) return onNotify("请至少选择 2 个 Skill 进行横向对比", "error");
-    try {
-      const res = await apiRequest("/api/v1/compare", {
-        method: "POST",
-        body: JSON.stringify({ skill_ids: picked, save_slug: save ? slug || picked.join("-vs-") : undefined }),
-      });
-      setResult(res);
-      if (save) {
-        await loadReports();
-        onNotify(`已保存横评报告：${res.saved_slug}`);
-      }
-    } catch (e: any) {
-      onNotify(e.message, "error");
-    }
+    return runWithNotify(
+      async () => {
+        const res = await apiRequest("/api/v1/compare", {
+          method: "POST",
+          body: JSON.stringify({ skill_ids: picked, save_slug: save ? slug || picked.join("-vs-") : undefined }),
+        });
+        setResult(res);
+        if (save) await loadReports();
+        return res;
+      },
+      onNotify,
+      save ? (res) => `已保存横评报告：${res.saved_slug}` : undefined
+    );
   };
 
-  const runAiCompare = async () => {
-    if (picked.length < 2) return onNotify("请至少选择 2 个 Skill", "error");
-    try {
-      const job = await apiRequest("/api/v1/ai/compare", {
-        method: "POST",
-        body: JSON.stringify({ skill_ids: picked, save_slug: slug || picked.join("-vs-") }),
-      });
-      onTrackJob(job);
-      onNotify("已提交 AI 深度横评任务");
-    } catch (e: any) {
-      onNotify(e.message, "error");
-    }
-  };
-
-  const submitSupersede = async () => {
+  const submitSupersede = () => {
     if (!supOld || !supWin || supOld === supWin) return;
-    try {
-      await apiRequest("/api/v1/supersede", {
-        method: "POST",
-        body: JSON.stringify({ old_id: supOld, winner_id: supWin, reason: supReason }),
-      });
-      onNotify(`已记录替代谱系：${supOld} → ${supWin}`);
-      onChanged();
-    } catch (e: any) {
-      onNotify(e.message, "error");
-    }
+    return runWithNotify(
+      async () => {
+        await apiRequest("/api/v1/supersede", {
+          method: "POST",
+          body: JSON.stringify({ old_id: supOld, winner_id: supWin, reason: supReason }),
+        });
+        onChanged();
+      },
+      onNotify,
+      `已记录替代谱系：${supOld} → ${supWin}`
+    );
   };
 
   return (
@@ -107,16 +92,9 @@ export const CompareView: React.FC<Props> = ({ skills, initialSelected, isAdmin,
           <button onClick={() => runCompare(false)} className="btn-ghost inline-flex items-center gap-1 px-3 py-1.5 text-xs">
             <GitCompare className="h-3.5 w-3.5" /> 立即对比
           </button>
-          {isAdmin && (
-            <>
-              <button onClick={() => runCompare(true)} className="btn-primary inline-flex items-center gap-1 px-3 py-1.5 text-xs">
-                <Save className="h-3.5 w-3.5" /> 生成并保存报告
-              </button>
-              <button onClick={runAiCompare} className="btn-ghost inline-flex items-center gap-1 px-3 py-1.5 text-xs">
-                <Sparkles className="h-3.5 w-3.5" /> AI 深度横评
-              </button>
-            </>
-          )}
+          <button onClick={() => runCompare(true)} className="btn-primary inline-flex items-center gap-1 px-3 py-1.5 text-xs">
+            <Save className="h-3.5 w-3.5" /> 生成并保存报告
+          </button>
         </div>
       </div>
 
@@ -151,23 +129,21 @@ export const CompareView: React.FC<Props> = ({ skills, initialSelected, isAdmin,
         </div>
       )}
 
-      {isAdmin && (
-        <div className="panel space-y-2.5 p-4">
-          <h3 className="text-sm font-semibold">记录优胜替代谱系（Supersede）</h3>
-          <div className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_1fr_2fr_auto]">
-            <select value={supOld} onChange={(e) => setSupOld(e.target.value)} className="field px-2.5 py-1.5 text-xs">
-              <option value="">被替代项（loser）</option>
-              {skills.map((s) => <option key={s.id} value={s.id}>{s.id}</option>)}
-            </select>
-            <select value={supWin} onChange={(e) => setSupWin(e.target.value)} className="field px-2.5 py-1.5 text-xs">
-              <option value="">胜出项（winner）</option>
-              {skills.map((s) => <option key={s.id} value={s.id}>{s.id}</option>)}
-            </select>
-            <input value={supReason} onChange={(e) => setSupReason(e.target.value)} placeholder="淘汰/替代原因（供未来推荐避坑提醒）" className="field px-3 py-1.5 text-xs" />
-            <button onClick={submitSupersede} className="btn-primary px-3 py-1.5 text-xs">标记替代</button>
-          </div>
+      <div className="panel space-y-2.5 p-4">
+        <h3 className="text-sm font-semibold">记录优胜替代谱系（Supersede）</h3>
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_1fr_2fr_auto]">
+          <select value={supOld} onChange={(e) => setSupOld(e.target.value)} className="field px-2.5 py-1.5 text-xs">
+            <option value="">被替代项（loser）</option>
+            {skills.map((s) => <option key={s.id} value={s.id}>{s.id}</option>)}
+          </select>
+          <select value={supWin} onChange={(e) => setSupWin(e.target.value)} className="field px-2.5 py-1.5 text-xs">
+            <option value="">胜出项（winner）</option>
+            {skills.map((s) => <option key={s.id} value={s.id}>{s.id}</option>)}
+          </select>
+          <input value={supReason} onChange={(e) => setSupReason(e.target.value)} placeholder="淘汰/替代原因（供未来推荐避坑提醒）" className="field px-3 py-1.5 text-xs" />
+          <button onClick={submitSupersede} className="btn-primary px-3 py-1.5 text-xs">标记替代</button>
         </div>
-      )}
+      </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
         <div className="panel space-y-1.5 p-3">
@@ -190,7 +166,7 @@ export const CompareView: React.FC<Props> = ({ skills, initialSelected, isAdmin,
         <div className="panel space-y-2 p-4">
           <div className="flex items-center justify-between">
             <span className="text-sm font-semibold">{openSlug ? `comparisons/${openSlug}.md` : "选择左侧报告查看"}</span>
-            {openSlug && isAdmin && (
+            {openSlug && (
               <button
                 onClick={async () => {
                   await apiRequest(`/api/v1/comparisons/${openSlug}`, { method: "PUT", body: JSON.stringify({ content: reportContent }) });
@@ -205,7 +181,7 @@ export const CompareView: React.FC<Props> = ({ skills, initialSelected, isAdmin,
           <textarea
             value={reportContent}
             onChange={(e) => setReportContent(e.target.value)}
-            readOnly={!openSlug || !isAdmin}
+            readOnly={!openSlug}
             className="field h-72 w-full p-3 font-mono text-xs leading-5"
           />
         </div>

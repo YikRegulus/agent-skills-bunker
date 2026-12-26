@@ -1,1 +1,1 @@
-"""Optional FastAPI Web Workbench backend for agent-skills-bunker (local & enterprise team modes)."""
+"""FastAPI interactive Web Workbench backend (local single-machine mode)."""

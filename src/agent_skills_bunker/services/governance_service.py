@@ -1,50 +1,38 @@
-"""Enterprise governance service: policy enforcement, append-only audit log, approval workflow, offline trigger eval, and CI gate."""
+"""Enterprise governance service: policy enforcement, append-only audit log, approval workflow, and CI gate."""
 
 from __future__ import annotations
 
 import json
-import os
-from pathlib import Path
+import re
+import sys
 from typing import Any
 from urllib.parse import urlparse
 
-from ..analyzer import compute_budget, detect_collisions, score_text_overlap
+from ..analyzer import compute_budget, detect_collisions
 from ..frontmatter import parse_skill_md
-from ..fs_utils import atomic_write_json, hash_directory, read_json
+from ..fs_utils import atomic_write_json, hash_directory, read_json, read_json_strict, workspace_lock
 from ..models import SkillBunkerError, now_iso
 from ..paths import WorkspacePaths
-from .activate_service import enforce_security_gate
+from ..templates import default_policy_config
 from .doctor_service import run_doctor
 from .index_service import load_all_metas, rebuild_index
 from .library_service import _load_meta_or_raise, _save_meta
 from .profile_service import resolve_profile
 
 VALID_APPROVAL_STATUSES = ("draft", "pending_review", "approved", "deprecated")
-VALID_VISIBILITIES = ("private", "team", "enterprise")
 
-ENTERPRISE_ROLES = (
-    "ai-dev",
-    "ai-pm",
-    "qa-devops",
-    "data-ops",
-    "design-docs",
-)
-
-
-def default_policy_config() -> dict[str, Any]:
-    return {
-        "schema_version": 1,
-        "mode": "personal",
-        "org_name": "",
-        "allowed_source_domains": [],
-        "blocked_source_domains": [],
-        "blocked_licenses": [],
-        "require_review_for_medium": False,
-        "block_high_risk_override": False,
-        "require_approved_for_deploy": False,
-        "max_profile_metadata_tokens": 2500,
-        "max_collision_jaccard": 0.45,
-    }
+DEFAULT_GOVERNANCE: dict[str, Any] = {
+    "owner": "",
+    "department": "",
+    "roles": [],
+    "approval_status": "draft",
+    "approved_hash": "",
+    "approved_hashes": {},
+    "approved_by": "",
+    "approved_at": "",
+    "approval_note": "",
+    "approval_stale": False,
+}
 
 
 def record_audit_event(
@@ -56,8 +44,8 @@ def record_audit_event(
     details: dict[str, Any] | None = None,
     status: str = "ok",
 ) -> dict[str, Any]:
-    """Append an immutable audit log record to `.skill-bunker/audit_log.jsonl`."""
-    entry = {
+    """Append a plain JSONL audit log record to `.skill-bunker/audit_log.jsonl`."""
+    entry: dict[str, Any] = {
         "timestamp": now_iso(),
         "action": str(action),
         "actor": (actor or "local").strip()[:80],
@@ -66,12 +54,12 @@ def record_audit_event(
         "details": details or {},
     }
     try:
-        ws.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
-        with ws.audit_log_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    except OSError:
-        # Audit logging should never crash core CLI workflows on read-only mounts
-        pass
+        with workspace_lock(ws.root, name="audit"):
+            ws.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
+            with ws.audit_log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        print(f"WARNING: Failed to append audit log `{ws.audit_log_path}`: {exc}", file=sys.stderr)
     return entry
 
 
@@ -121,36 +109,35 @@ def list_audit_events(
 
 def get_policy(ws: WorkspacePaths) -> dict[str, Any]:
     base = default_policy_config()
-    saved = read_json(ws.policy_config, {}) or {}
+    saved = read_json_strict(ws.policy_config, {}) or {}
     if isinstance(saved, dict):
         base.update(saved)
     return base
 
 
 def update_policy(ws: WorkspacePaths, patch: dict[str, Any], *, actor: str = "local") -> dict[str, Any]:
-    current = get_policy(ws)
     allowed_keys = set(default_policy_config().keys()) - {"schema_version"}
-    for k, v in patch.items():
-        if k not in allowed_keys:
-            continue
-        if k in ("allowed_source_domains", "blocked_source_domains", "blocked_licenses"):
-            if isinstance(v, list):
-                current[k] = sorted({str(x).strip().lower() for x in v if str(x).strip()})
-        elif k in ("require_review_for_medium", "block_high_risk_override", "require_approved_for_deploy"):
-            current[k] = bool(v)
-        elif k == "max_profile_metadata_tokens":
-            current[k] = max(100, int(v))
-        elif k == "max_collision_jaccard":
-            val = float(v)
-            current[k] = max(0.05, min(1.0, val))
-        elif k == "mode":
-            if v not in ("personal", "enterprise"):
-                raise SkillBunkerError("policy mode must be 'personal' or 'enterprise'.")
-            current[k] = v
-        else:
-            current[k] = str(v).strip()
-
-    atomic_write_json(ws.policy_config, current)
+    with workspace_lock(ws.root):
+        current = get_policy(ws)
+        for k, v in patch.items():
+            if k not in allowed_keys:
+                continue
+            if k in ("allowed_source_domains", "blocked_source_domains", "blocked_licenses"):
+                if isinstance(v, list):
+                    current[k] = sorted({str(x).strip().lower() for x in v if str(x).strip()})
+            elif k in ("require_review_for_medium", "block_high_risk_override", "require_approved_for_deploy", "block_unknown_licenses"):
+                current[k] = bool(v)
+            elif k == "max_profile_metadata_tokens":
+                current[k] = max(100, int(v))
+            elif k == "max_collision_jaccard":
+                current[k] = max(0.05, min(1.0, float(v)))
+            elif k == "mode":
+                if v not in ("personal", "enterprise"):
+                    raise SkillBunkerError("policy mode must be 'personal' or 'enterprise'.")
+                current[k] = v
+            else:
+                current[k] = str(v).strip()
+        atomic_write_json(ws.policy_config, current)
     record_audit_event(ws, "policy.update", actor=actor, target="config/policy.json", details=patch)
     return current
 
@@ -162,71 +149,85 @@ def _extract_source_domain(url: str) -> str:
         if url.startswith("git@") and ":" in url:
             return url.split("@", 1)[1].split(":", 1)[0].strip().lower()
         return ""
-    parsed = urlparse(url)
-    return (parsed.hostname or "").strip().lower()
+    return (urlparse(url).hostname or "").strip().lower()
 
 
-def _is_approval_stale(ws: WorkspacePaths, meta: dict[str, Any]) -> tuple[bool, bool]:
-    """Return (security_review_stale, governance_approval_stale)."""
-    v = meta.get("active_variant", "upstream")
-    vdir = ws.skill_variant_dir(meta["id"], v)
-    cur_hash = hash_directory(vdir) if vdir.exists() else ""
-
+def _is_approval_stale(
+    ws: WorkspacePaths,
+    meta: dict[str, Any],
+    *,
+    variant: str | None = None,
+    live_hash: str | None = None,
+    use_recorded_hash: bool = False,
+) -> tuple[bool, bool]:
+    """Return (security_review_stale, governance_approval_stale) for the requested variant."""
+    v = variant or meta.get("active_variant", "upstream")
     sec = meta.get("security") or {}
-    rev_hash = str(sec.get("reviewed_hash") or "")
-    sec_stale = bool(sec.get("reviewed") and rev_hash and cur_hash and rev_hash != cur_hash)
-
     gov = meta.get("governance") or {}
-    app_hash = str(gov.get("approved_hash") or "")
-    gov_stale = bool(gov.get("approval_status") == "approved" and app_hash and cur_hash and app_hash != cur_hash)
-    return sec_stale, gov_stale
+    rev_hashes = sec.get("reviewed_hashes") or {}
+    app_hashes = gov.get("approved_hashes") or {}
+
+    rev_hash = str(rev_hashes.get(v) or (sec.get("reviewed_hash") if v == meta.get("active_variant", "upstream") else "") or "")
+    app_hash = str(app_hashes.get(v) or (gov.get("approved_hash") if v == meta.get("active_variant", "upstream") else "") or "")
+
+    if live_hash is not None:
+        cur_hash = live_hash
+    elif use_recorded_hash:
+        fp_key = "custom_hash" if v == "custom" else "upstream_hash"
+        cur_hash = str((meta.get("fingerprints") or {}).get(fp_key) or "")
+    else:
+        vdir = ws.skill_variant_dir(meta["id"], v)
+        cur_hash = hash_directory(vdir) if vdir.exists() else ""
+
+    sec_stale = bool(sec.get("reviewed") and rev_hash and cur_hash and rev_hash != cur_hash)
+    gov_stale = bool(gov.get("approval_status") == "approved" and (not app_hash or (cur_hash and app_hash != cur_hash)))
+    if not use_recorded_hash and not live_hash:
+        return sec_stale, gov_stale
+    return bool(sec.get("approval_stale")) or sec_stale, bool(gov.get("approval_stale")) or gov_stale
 
 
-def evaluate_skill_policy(ws: WorkspacePaths, meta: dict[str, Any], *, policy: dict[str, Any] | None = None) -> dict[str, Any]:
+def evaluate_skill_policy(
+    ws: WorkspacePaths,
+    meta: dict[str, Any],
+    *,
+    variant: str | None = None,
+    policy: dict[str, Any] | None = None,
+    live_hash: str | None = None,
+    use_recorded_hash: bool = False,
+) -> dict[str, Any]:
     pol = policy or get_policy(ws)
     violations: list[dict[str, str]] = []
 
     sid = meta.get("id", "")
-    v = meta.get("active_variant", "upstream")
+    v = variant or meta.get("active_variant", "upstream")
     src = meta.get("source") or {}
-    url = str(src.get("url") or "")
-    domain = _extract_source_domain(url)
+    domain = _extract_source_domain(str(src.get("url") or ""))
     lic = str(src.get("license") or "").strip().lower()
 
     allowed = [d.lower() for d in (pol.get("allowed_source_domains") or [])]
     blocked = [d.lower() for d in (pol.get("blocked_source_domains") or [])]
-    if domain:
-        if any(domain == b or domain.endswith("." + b) for b in blocked):
-            violations.append(
-                {
-                    "code": "SOURCE_DOMAIN_BLOCKED",
-                    "severity": "high",
-                    "message": f"来源域名 `{domain}` 在企业黑名单中。",
-                }
-            )
-        if allowed and not any(domain == a or domain.endswith("." + a) for a in allowed):
-            violations.append(
-                {
-                    "code": "SOURCE_DOMAIN_NOT_ALLOWED",
-                    "severity": "high",
-                    "message": f"来源域名 `{domain}` 不在企业白名单（{', '.join(allowed)}）中。",
-                }
-            )
-
-    blocked_lics = [x.lower() for x in (pol.get("blocked_licenses") or [])]
-    if lic and any(b in lic for b in blocked_lics):
+    if domain and any(domain == b or domain.endswith("." + b) for b in blocked):
+        violations.append({"code": "SOURCE_DOMAIN_BLOCKED", "severity": "high", "message": f"来源域名 `{domain}` 在企业黑名单中。"})
+    if allowed and (not domain or not any(domain == a or domain.endswith("." + a) for a in allowed)):
         violations.append(
             {
-                "code": "LICENSE_BLOCKED",
+                "code": "SOURCE_DOMAIN_NOT_ALLOWED",
                 "severity": "high",
-                "message": f"许可证 `{src.get('license')}` 被企业策略禁止使用。",
+                "message": f"来源域名 `{domain or 'local/unknown'}` 不在企业白名单（{', '.join(allowed)}）中。",
             }
         )
+
+    blocked_lics = {x.lower() for x in (pol.get("blocked_licenses") or []) if x}
+    lic_tokens = [t for t in re.split(r"[\s()]+", lic) if t and t not in ("or", "and", "with")]
+    if (not lic or lic == "unknown") and pol.get("block_unknown_licenses"):
+        violations.append({"code": "LICENSE_UNKNOWN", "severity": "high", "message": "许可证缺失或为 Unknown，已被企业策略拦截。"})
+    elif blocked_lics and any((tok == b or tok.startswith(b + "-")) for tok in lic_tokens for b in blocked_lics):
+        violations.append({"code": "LICENSE_BLOCKED", "severity": "high", "message": f"许可证 `{src.get('license')}` 被企业策略禁止使用。"})
 
     sec_map = meta.get("security") or {}
     sec_v = sec_map.get(v) or sec_map.get("upstream") or {}
     risk = str(sec_v.get("risk_level", "low"))
-    sec_stale, gov_stale = _is_approval_stale(ws, meta)
+    sec_stale, gov_stale = _is_approval_stale(ws, meta, variant=v, live_hash=live_hash, use_recorded_hash=use_recorded_hash)
     effectively_reviewed = bool(sec_map.get("reviewed", False)) and not sec_stale
 
     if sec_stale:
@@ -280,6 +281,50 @@ def evaluate_skill_policy(ws: WorkspacePaths, meta: dict[str, Any], *, policy: d
     }
 
 
+ENTERPRISE_BLOCKING_POLICY_CODES = frozenset(
+    {
+        "SOURCE_DOMAIN_BLOCKED",
+        "SOURCE_DOMAIN_NOT_ALLOWED",
+        "LICENSE_BLOCKED",
+        "LICENSE_UNKNOWN",
+        "GOVERNANCE_APPROVAL_STALE",
+        "SECURITY_REVIEW_STALE",
+    }
+)
+
+
+def enforce_enterprise_export_policy(
+    ws: WorkspacePaths,
+    meta: dict[str, Any],
+    variant: str,
+    *,
+    policy: dict[str, Any] | None = None,
+    live_hash: str | None = None,
+) -> None:
+    """Shared enterprise compliance gate for deploy, curated export, and offline bundle export."""
+    from ..models import SecurityGateError
+
+    pol = policy if policy is not None else get_policy(ws)
+    if pol.get("mode") != "enterprise":
+        return
+
+    sid = str(meta.get("id", ""))
+    eval_res = evaluate_skill_policy(ws, meta, variant=variant, policy=pol, live_hash=live_hash)
+    gov = meta.get("governance") or {}
+    blocking = [v for v in eval_res.get("violations", []) if v.get("code") in ENTERPRISE_BLOCKING_POLICY_CODES]
+    if blocking:
+        summary_msg = "; ".join(str(v.get("message") or v.get("code")) for v in blocking)
+        raise SecurityGateError(
+            f"Enterprise policy blocks `{sid}`: {summary_msg}",
+            details={"skill_id": sid, "reason": "POLICY_VIOLATION", "violations": blocking},
+        )
+    if pol.get("require_approved_for_deploy") and gov.get("approval_status") != "approved":
+        raise SecurityGateError(
+            f"Enterprise policy blocks `{sid}` before it is approved (status={gov.get('approval_status', 'draft')}).",
+            details={"skill_id": sid, "reason": "APPROVAL_REQUIRED", "approval_stale": False},
+        )
+
+
 def update_governance(
     ws: WorkspacePaths,
     skill_id: str,
@@ -287,25 +332,14 @@ def update_governance(
     owner: str | None = None,
     department: str | None = None,
     roles: list[str] | None = None,
-    visibility: str | None = None,
     approval_status: str | None = None,
     reviewer: str = "",
     review_note: str = "",
     actor: str = "local",
 ) -> dict[str, Any]:
-    """Update enterprise ownership, role tags, visibility, and hash-bound approval status."""
+    """Update enterprise ownership, role tags, and per-variant hash-bound approval status."""
     meta = _load_meta_or_raise(ws, skill_id)
-    gov = dict(meta.get("governance") or {})
-    gov.setdefault("owner", "")
-    gov.setdefault("department", "")
-    gov.setdefault("roles", [])
-    gov.setdefault("visibility", "private")
-    gov.setdefault("approval_status", "draft")
-    gov.setdefault("approved_hash", "")
-    gov.setdefault("approved_by", "")
-    gov.setdefault("approved_at", "")
-    gov.setdefault("approval_note", "")
-    gov.setdefault("approval_stale", False)
+    gov = {**DEFAULT_GOVERNANCE, **(meta.get("governance") or {})}
 
     if owner is not None:
         gov["owner"] = owner.strip()
@@ -313,10 +347,6 @@ def update_governance(
         gov["department"] = department.strip()
     if roles is not None:
         gov["roles"] = sorted({r.strip().lower() for r in roles if r.strip()})
-    if visibility is not None:
-        if visibility not in VALID_VISIBILITIES:
-            raise SkillBunkerError(f"Invalid visibility `{visibility}`. Must be one of: {', '.join(VALID_VISIBILITIES)}")
-        gov["visibility"] = visibility
     if approval_status is not None:
         if approval_status not in VALID_APPROVAL_STATUSES:
             raise SkillBunkerError(
@@ -326,20 +356,29 @@ def update_governance(
         if approval_status == "approved":
             v = meta.get("active_variant", "upstream")
             vdir = ws.skill_variant_dir(skill_id, v)
-            gov["approved_hash"] = hash_directory(vdir) if vdir.exists() else ""
+            if not vdir.exists():
+                raise SkillBunkerError(f"Cannot approve `{skill_id}`: variant `{v}` directory does not exist.")
+            approved_hashes: dict[str, str] = {}
+            for var in ("upstream", "custom"):
+                vd = ws.skill_variant_dir(skill_id, var)
+                if vd.exists():
+                    approved_hashes[var] = hash_directory(vd)
+            gov["approved_hashes"] = approved_hashes
+            gov["approved_hash"] = approved_hashes.get(v, "")
             gov["approved_by"] = (reviewer or actor or "local").strip()
             gov["approved_at"] = now_iso()
             gov["approval_note"] = review_note.strip()
             gov["approval_stale"] = False
         elif approval_status in ("draft", "pending_review", "deprecated"):
             gov["approved_hash"] = ""
+            gov["approved_hashes"] = {}
             gov["approval_stale"] = False
             if review_note:
                 gov["approval_note"] = review_note.strip()
 
     meta["governance"] = gov
     _save_meta(ws, skill_id, meta)
-    rebuild_index(ws)
+    rebuild_index(ws, only_skill_id=skill_id)
     record_audit_event(
         ws,
         "governance.update",
@@ -348,141 +387,6 @@ def update_governance(
         details={"approval_status": gov["approval_status"], "roles": gov["roles"], "owner": gov["owner"]},
     )
     return {"id": skill_id, "governance": gov}
-
-
-def _skill_trigger_doc(meta: dict[str, Any]) -> str:
-    app = meta.get("applicability") or {}
-    parts = [
-        meta.get("id", ""),
-        meta.get("name", ""),
-        meta.get("description", ""),
-        meta.get("summary", ""),
-        " ".join(meta.get("tags") or []),
-        " ".join(app.get("use_when") or []),
-        " ".join(app.get("tech_stack") or []),
-    ]
-    return " ".join(p for p in parts if p)
-
-
-def eval_skill_triggers(ws: WorkspacePaths, skill_id: str | None = None) -> dict[str, Any]:
-    """Offline trigger simulator: test eval_cases.json prompts against the entire vault using bilingual token scoring."""
-    all_metas = load_all_metas(ws)
-    targets = [_load_meta_or_raise(ws, skill_id)] if skill_id else all_metas
-    corpus = [
-        (m["id"], _skill_trigger_doc(m))
-        for m in all_metas
-        if m.get("status") not in ("rejected", "archived") or (skill_id and m["id"] == skill_id)
-    ]
-
-    results: list[dict[str, Any]] = []
-    total_pos = 0
-    total_pos_hit = 0
-    total_neg = 0
-    total_neg_pass = 0
-
-    for meta in targets:
-        sid = meta["id"]
-        ec_path = ws.skill_reports_dir(sid) / "eval_cases.json"
-        ec = read_json(ec_path, {}) or {}
-        should_trigger = [str(x).strip() for x in (ec.get("should_trigger") or []) if str(x).strip()]
-        should_not = [str(x).strip() for x in (ec.get("should_not_trigger") or []) if str(x).strip()]
-        if not should_trigger and not should_not:
-            results.append(
-                {
-                    "skill_id": sid,
-                    "has_cases": False,
-                    "positive_total": 0,
-                    "positive_hits": 0,
-                    "negative_total": 0,
-                    "negative_passes": 0,
-                    "pass_rate": None,
-                    "details": [],
-                }
-            )
-            continue
-
-        pos_hits = 0
-        neg_passes = 0
-        details: list[dict[str, Any]] = []
-
-        for prompt in should_trigger:
-            scored = sorted(
-                ((other_id, round(score_text_overlap(prompt, doc), 4)) for other_id, doc in corpus),
-                key=lambda x: x[1],
-                reverse=True,
-            )
-            self_score = next((s for oid, s in scored if oid == sid), 0.0)
-            top_id, top_score = scored[0] if scored else ("", 0.0)
-            hit = self_score > 0 and (top_id == sid or self_score >= top_score * 0.7)
-            stolen_by = top_id if (top_id and top_id != sid and top_score > self_score * 1.15) else None
-            if hit:
-                pos_hits += 1
-            details.append(
-                {
-                    "type": "should_trigger",
-                    "prompt": prompt,
-                    "passed": hit,
-                    "self_score": self_score,
-                    "top_match": top_id,
-                    "top_score": top_score,
-                    "stolen_by": stolen_by,
-                }
-            )
-
-        for prompt in should_not:
-            scored = sorted(
-                ((other_id, round(score_text_overlap(prompt, doc), 4)) for other_id, doc in corpus),
-                key=lambda x: x[1],
-                reverse=True,
-            )
-            self_score = next((s for oid, s in scored if oid == sid), 0.0)
-            top_id, top_score = scored[0] if scored else ("", 0.0)
-            false_positive = self_score >= 0.18 and top_id == sid
-            if not false_positive:
-                neg_passes += 1
-            details.append(
-                {
-                    "type": "should_not_trigger",
-                    "prompt": prompt,
-                    "passed": not false_positive,
-                    "self_score": self_score,
-                    "top_match": top_id,
-                    "top_score": top_score,
-                    "stolen_by": None,
-                }
-            )
-
-        total_cases = len(should_trigger) + len(should_not)
-        passed_cases = pos_hits + neg_passes
-        total_pos += len(should_trigger)
-        total_pos_hit += pos_hits
-        total_neg += len(should_not)
-        total_neg_pass += neg_passes
-
-        results.append(
-            {
-                "skill_id": sid,
-                "has_cases": True,
-                "positive_total": len(should_trigger),
-                "positive_hits": pos_hits,
-                "negative_total": len(should_not),
-                "negative_passes": neg_passes,
-                "pass_rate": round(passed_cases / total_cases, 3) if total_cases else None,
-                "details": details,
-            }
-        )
-
-    grand_total = total_pos + total_neg
-    grand_pass = total_pos_hit + total_neg_pass
-    return {
-        "skill_count": len(results),
-        "positive_total": total_pos,
-        "positive_hits": total_pos_hit,
-        "negative_total": total_neg,
-        "negative_passes": total_neg_pass,
-        "overall_pass_rate": round(grand_pass / grand_total, 3) if grand_total else None,
-        "results": results,
-    }
 
 
 def run_ci_check(
@@ -559,73 +463,4 @@ def run_ci_check(
         "failures": failures,
         "warnings": warnings,
         "budget": budget,
-    }
-
-
-def get_enterprise_insights(ws: WorkspacePaths) -> dict[str, Any]:
-    """Aggregate enterprise governance KPIs, role coverage, approval funnel, token hotspots, and recent audit trail."""
-    metas = load_all_metas(ws)
-    pol = get_policy(ws)
-
-    funnel = {"draft": 0, "pending_review": 0, "approved": 0, "deprecated": 0, "stale": 0}
-    role_counts: dict[str, int] = {r: 0 for r in ENTERPRISE_ROLES}
-    compliant_count = 0
-    rated_scores: list[float] = []
-    token_items: list[dict[str, Any]] = []
-    risk_counts = {"low": 0, "medium": 0, "high": 0}
-
-    for m in metas:
-        gov = m.get("governance") or {}
-        st = str(gov.get("approval_status", "draft"))
-        if st in funnel:
-            funnel[st] += 1
-        sec_stale, gov_stale = _is_approval_stale(ws, m)
-        if sec_stale or gov_stale:
-            funnel["stale"] += 1
-        for r in gov.get("roles") or []:
-            role_counts[r] = role_counts.get(r, 0) + 1
-
-        if evaluate_skill_policy(ws, m, policy=pol)["compliant"]:
-            compliant_count += 1
-
-        ov = (m.get("rating") or {}).get("overall")
-        if ov is not None:
-            try:
-                rated_scores.append(float(ov))
-            except (TypeError, ValueError):
-                pass
-
-        v = m.get("active_variant", "upstream")
-        sec = (m.get("security") or {}).get(v) or (m.get("security") or {}).get("upstream") or {}
-        risk = str(sec.get("risk_level", "low"))
-        risk_counts[risk] = risk_counts.get(risk, 0) + 1
-
-        met = (m.get("metrics") or {}).get(v) or (m.get("metrics") or {}).get("upstream") or {}
-        token_items.append(
-            {
-                "id": m["id"],
-                "metadata_tokens": int(met.get("metadata_tokens", 0) or 0),
-                "total_bundle_tokens": int(met.get("total_bundle_tokens", 0) or 0),
-                "category": m.get("category", "other/uncategorized"),
-                "status": m.get("status", "inbox"),
-            }
-        )
-
-    token_items.sort(key=lambda x: x["metadata_tokens"], reverse=True)
-    compliance_rate = round(compliant_count / len(metas), 3) if metas else 1.0
-    avg_rating = round(sum(rated_scores) / len(rated_scores), 2) if rated_scores else None
-    recent_audit = list_audit_events(ws, limit=20)["events"]
-
-    return {
-        "total_skills": len(metas),
-        "policy_mode": pol.get("mode", "personal"),
-        "org_name": pol.get("org_name", ""),
-        "compliance_rate": compliance_rate,
-        "compliant_count": compliant_count,
-        "avg_rating": avg_rating,
-        "risk_counts": risk_counts,
-        "approval_funnel": funnel,
-        "role_coverage": role_counts,
-        "top_token_skills": token_items[:10],
-        "recent_audit_events": recent_audit,
     }

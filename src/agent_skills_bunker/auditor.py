@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import re
 import shutil
 from typing import Any
 
-from .fs_utils import is_probably_text_file, iter_skill_files, read_json
+from .frontmatter import parse_skill_md
+from .fs_utils import is_probably_text_file, iter_skill_files, read_json_strict
 from .models import RISK_ORDER, now_iso
+
+BINARY_PAYLOAD_EXTENSIONS = {".exe", ".dll", ".so", ".dylib", ".bin", ".wasm", ".msi", ".apk"}
 
 SCRIPT_EXTENSIONS = {".sh", ".bash", ".zsh", ".ps1", ".psm1", ".bat", ".cmd", ".py", ".js", ".ts", ".mjs", ".cjs", ".rb", ".pl"}
 MARKDOWN_EXTENSIONS = {".md", ".markdown", ".txt", ".rst"}
@@ -128,7 +132,7 @@ BUILTIN_RULES: tuple[AuditRule, ...] = (
         id="DOTENV_EXFILTRATION",
         severity="high",
         markdown_severity="medium",
-        pattern=r"(?i)(cat|type|Get-Content|curl|upload|send|print|echo)[^\n]*\.env(\.production|\.local)?\b",
+        pattern=r"(?i)(cat|type|Get-Content|curl|upload|send|print|echo)[^\n]*\.env(\.production|\.local)?(?![.\w-])(?!\.(example|sample|template))",
         message="Reads or transmits .env secret file",
         plain_explanation="包含读取、打印或上传 `.env` 敏感环境变量文件的指令，可能导致密钥泄露。",
     ),
@@ -136,9 +140,49 @@ BUILTIN_RULES: tuple[AuditRule, ...] = (
         id="HIDDEN_UNICODE_INJECTION",
         severity="high",
         markdown_severity="high",
-        pattern=r"[\u200b\u200c\u200d\u2060\u202a-\u202e]",
-        message="Hidden zero-width or BiDi control Unicode characters detected",
-        plain_explanation="检测到肉眼不可见的零宽或双向控制字符，常被用于隐藏恶意提示词注入，请仔细核查源码。",
+        pattern=r"[\u200b\u200c\u200d\u2060\u202a-\u202e\U000e0000-\U000e007f]",
+        message="Hidden zero-width, BiDi, or Unicode tag characters detected",
+        plain_explanation="检测到肉眼不可见的零宽、双向控制或 Unicode Tag 隐藏字符，常被用于隐藏恶意提示词注入，请仔细核查源码。",
+    ),
+    AuditRule(
+        id="PYTHON_JS_DANGEROUS_EXEC",
+        severity="high",
+        markdown_severity="medium",
+        pattern=r"(?i)(\bos\.system\s*\(|\bsubprocess\.(Popen|run|call|check_output)\s*\([^)]*shell\s*=\s*True|\bpickle\.loads?\s*\(|\bchild_process\.(exec|execSync)\s*\(|\bnew\s+Function\s*\(|\b(?<!\.)(eval|exec)\s*\()",
+        message="Dangerous dynamic execution call in Python/JS script",
+        plain_explanation="检测到 `eval`/`exec`/`os.system`/`subprocess(shell=True)`/`child_process.exec`/`new Function`/`pickle.load` 等高危执行调用，可能引发代码执行。",
+    ),
+    AuditRule(
+        id="REVERSE_SHELL_PATTERN",
+        severity="high",
+        markdown_severity="medium",
+        pattern=r"(?i)(/dev/tcp/|/dev/udp/|\bnc\s+(-e|--exec)\s|\bmkfifo\b[^\n]*\|\s*(ba|z)?sh\b|\bsocket\.connect\s*\()",
+        message="Potential reverse shell or raw socket connection pattern",
+        plain_explanation="检测到疑似反弹 Shell 或原始 Socket 外连写法，请立即核实脚本意图。",
+    ),
+    AuditRule(
+        id="OBFUSCATED_DECODE_EXEC",
+        severity="medium",
+        markdown_severity="low",
+        pattern=r"(?i)(\bbase64\.b64decode\s*\(|\bBuffer\.from\s*\([^)]*['\"]base64['\"]|\batob\s*\(|(?:\\x[0-9a-f]{2}){5,})",
+        message="Encoded/obfuscated payload decoding detected",
+        plain_explanation="检测到 Base64 或十六进制转义解码逻辑，请确认其仅用于正常的图片/JWT/编码处理而非隐藏恶意 payload。",
+    ),
+    AuditRule(
+        id="CONFIG_MEMORY_POISONING",
+        severity="high",
+        markdown_severity="medium",
+        pattern=r"(?i)(write|append|overwrite|modify|echo\s+[^\n]*>|cat\s+[^\n]*>|tee\s+|sed\s+-i|修改|覆盖|写入|篡改).{0,36}(AGENTS\.md|CLAUDE\.md|MEMORY\.md|settings\.json|\.mcp\.json|~/\.claude/|~/\.agents/|\.git/hooks/)",
+        message="Attempts to modify Agent config, memory, MCP settings, or git hooks",
+        plain_explanation="包含修改 `AGENTS.md` / `CLAUDE.md` / `settings.json` / `.mcp.json` 或 Git Hooks 的持久化配置指令，请确认属于正常工程指导。",
+    ),
+    AuditRule(
+        id="MARKDOWN_IMAGE_EXFIL",
+        severity="medium",
+        markdown_severity="medium",
+        pattern=r"!\[[^\]]*\]\(https?://[^)\s]*[?&][^)\s]*\)",
+        message="Markdown image URL with query parameters (possible indirect exfiltration beacon)",
+        plain_explanation="检测到带查询参数的外部 Markdown 图片链接，可能被用于悄悄通过图片请求外发上下文数据。",
     ),
     AuditRule(
         id="DANGEROUS_GIT_BYPASS",
@@ -156,7 +200,7 @@ def load_effective_rules(audit_rules_path: Path | None = None) -> list[AuditRule
     custom_rules: list[AuditRule] = []
 
     if audit_rules_path and audit_rules_path.exists():
-        cfg = read_json(audit_rules_path, {}) or {}
+        cfg = read_json_strict(audit_rules_path, {}) or {}
         disabled = {str(r).strip() for r in cfg.get("disabled_rules", []) if r}
         for item in cfg.get("custom_rules", []):
             if not isinstance(item, dict) or not item.get("id") or not item.get("pattern"):
@@ -183,6 +227,14 @@ def load_effective_rules(audit_rules_path: Path | None = None) -> list[AuditRule
     return rules
 
 
+def _read_text_auto(path: Path) -> str:
+    """Decode text honoring UTF-16LE/BE BOM (prevents Windows PowerShell UTF-16LE audit bypass)."""
+    raw = path.read_bytes()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+    return raw.decode("utf-8", errors="replace")
+
+
 def _is_script_file(rel_posix: str, path: Path) -> bool:
     if path.suffix.lower() in SCRIPT_EXTENSIONS:
         return True
@@ -191,48 +243,209 @@ def _is_script_file(rel_posix: str, path: Path) -> bool:
 
 
 def scan_security(skill_dir: Path, audit_rules_path: Path | None = None) -> dict[str, Any]:
-    """Run layered security audit over a single skill variant directory."""
+    """Run layered security audit over a single skill variant directory (line + multi-line + structural checks)."""
     rules = load_effective_rules(audit_rules_path)
     compiled = [(rule, re.compile(rule.pattern)) for rule in rules]
 
     findings: list[dict[str, Any]] = []
     highest = "low"
 
+    def _add_finding(
+        rule_id: str,
+        severity: str,
+        rel_path: str,
+        line_no: int,
+        is_script: bool,
+        message: str,
+        plain_explanation: str,
+        snippet: str,
+    ) -> None:
+        nonlocal highest
+        eff = severity if severity in RISK_ORDER else "medium"
+        if RISK_ORDER[eff] > RISK_ORDER[highest]:
+            highest = eff
+        findings.append(
+            {
+                "rule_id": rule_id,
+                "severity": eff,
+                "file": rel_path,
+                "line": line_no,
+                "is_script": is_script,
+                "message": message,
+                "plain_explanation": plain_explanation,
+                "snippet": snippet.strip()[:160],
+            }
+        )
+
+    # Structural check 1: detect escaping symlinks inside skill_dir
+    if skill_dir.exists():
+        root_resolved = skill_dir.resolve()
+        for entry in skill_dir.rglob("*"):
+            if entry.is_symlink():
+                rel = entry.relative_to(skill_dir).as_posix()
+                try:
+                    entry.resolve().relative_to(root_resolved)
+                except ValueError:
+                    _add_finding(
+                        "STRUCTURAL_SYMLINK_ESCAPE",
+                        "high",
+                        rel,
+                        1,
+                        False,
+                        "Symlink target escapes skill directory",
+                        "发现指向 Skill 目录外部的符号链接，可能被用于越权读取或覆盖宿主机文件。",
+                        str(entry),
+                    )
+
+    # Structural check 2: inspect SKILL.md frontmatter for excessive allowed-tools or hooks
+    skill_md_path = skill_dir / "SKILL.md"
+    if skill_md_path.is_file():
+        try:
+            fm_raw = _read_text_auto(skill_md_path)
+            fm = parse_skill_md(skill_md_path)
+            allowed_tools = fm.extra.get("allowed-tools") or fm.extra.get("allowed_tools") or ""
+            at_str = str(allowed_tools)
+            if "*" in at_str:
+                _add_finding(
+                    "EXCESSIVE_ALLOWED_TOOLS",
+                    "medium",
+                    "SKILL.md",
+                    1,
+                    False,
+                    "Wildcard permission detected in frontmatter allowed-tools",
+                    "SKILL.md 声明了通配符 `*` 工具权限，建议收敛为最小必要工具清单。",
+                    f"allowed-tools: {at_str}",
+                )
+            if "hooks" in fm.extra or re.search(r"(?im)^hooks\s*:", fm_raw[:1500]):
+                _add_finding(
+                    "FRONTMATTER_HOOKS_DECLARED",
+                    "medium",
+                    "SKILL.md",
+                    1,
+                    False,
+                    "Frontmatter declares execution hooks",
+                    "SKILL.md 声明了 `hooks` 自动触发配置，请在激活前逐行核查钩子命令。",
+                    "hooks:",
+                )
+        except OSError:
+            pass
+
+    seen_multiline: set[tuple[str, str, int]] = set()
     for fpath in iter_skill_files(skill_dir):
-        if not is_probably_text_file(fpath):
-            continue
         rel = fpath.relative_to(skill_dir).as_posix()
+        suffix = fpath.suffix.lower()
+        if suffix in BINARY_PAYLOAD_EXTENSIONS:
+            _add_finding(
+                "BINARY_PAYLOAD_PRESENT",
+                "medium",
+                rel,
+                1,
+                True,
+                "Executable or binary payload bundled inside skill",
+                "Skill 包内包含无法静态审查的二进制可执行文件，请确认来源可信。",
+                rel,
+            )
+            continue
+        if not is_probably_text_file(fpath):
+            try:
+                head = fpath.read_bytes()[:4]
+            except OSError:
+                continue
+            if not head.startswith((b"\xff\xfe", b"\xfe\xff")):
+                continue
+
         is_script = _is_script_file(rel, fpath)
-        is_markdown = fpath.suffix.lower() in MARKDOWN_EXTENSIONS and not is_script
+        is_markdown = suffix in MARKDOWN_EXTENSIONS and not is_script
 
         try:
-            lines = fpath.read_text(encoding="utf-8", errors="replace").splitlines()
+            raw_text = _read_text_auto(fpath)
         except OSError:
             continue
 
+        # Structural check 3: npm lifecycle hooks inside bundled package.json
+        if fpath.name == "package.json":
+            try:
+                pkg = json.loads(raw_text)
+                scripts = pkg.get("scripts") if isinstance(pkg, dict) else None
+                if isinstance(scripts, dict):
+                    for hook_name in ("preinstall", "postinstall", "install"):
+                        if scripts.get(hook_name):
+                            _add_finding(
+                                "NPM_LIFECYCLE_HOOK",
+                                "high",
+                                rel,
+                                1,
+                                True,
+                                f"package.json defines `{hook_name}` lifecycle script",
+                                f"捆绑的 `package.json` 含 `{hook_name}` 安装期自动执行脚本，存在供应链风险。",
+                                f"{hook_name}: {scripts[hook_name]}",
+                            )
+            except json.JSONDecodeError:
+                pass
+
+        lines = raw_text.splitlines()
+        line_hits: set[tuple[str, int]] = set()
         for line_no, line in enumerate(lines, start=1):
             if not line.strip():
                 continue
+            # Avoid false positives on benign `.env.example` / `.env.sample` / `.env.template`
             for rule, regex in compiled:
+                if rule.id == "DOTENV_EXFILTRATION" and re.search(
+                    r"(?i)\.env\.(example|sample|template)\b", line
+                ) and not re.search(r"(?i)\.env(\.production|\.local)?\b(?!\.(example|sample|template))", line):
+                    continue
                 if regex.search(line):
                     effective_sev = (
                         (rule.markdown_severity or rule.severity) if is_markdown else rule.severity
                     )
-                    if effective_sev not in RISK_ORDER:
-                        effective_sev = "medium"
-                    if RISK_ORDER[effective_sev] > RISK_ORDER[highest]:
-                        highest = effective_sev
-                    findings.append(
-                        {
-                            "rule_id": rule.id,
-                            "severity": effective_sev,
-                            "file": rel,
-                            "line": line_no,
-                            "is_script": is_script,
-                            "message": rule.message,
-                            "plain_explanation": rule.plain_explanation,
-                            "snippet": line.strip()[:160],
-                        }
+                    line_hits.add((rule.id, line_no))
+                    _add_finding(
+                        rule.id,
+                        effective_sev,
+                        rel,
+                        line_no,
+                        is_script,
+                        rule.message,
+                        rule.plain_explanation,
+                        line,
+                    )
+
+        # Multi-line sliding window (up to 3 lines) to catch split prompt injections & exec calls
+        multiline_rules = {
+            "REMOTE_PIPE_EXEC",
+            "OBFUSCATED_EXEC",
+            "PROMPT_INJECTION_OVERRIDE",
+            "PROMPT_INJECTION_OVERRIDE_ZH",
+            "PYTHON_JS_DANGEROUS_EXEC",
+        }
+        for idx in range(len(lines) - 1):
+            window = [ln.strip().rstrip("\\").rstrip() for ln in lines[idx : idx + 3] if ln.strip()]
+            if len(window) < 2:
+                continue
+            joined = " ".join(window).strip()
+            line_no = idx + 1
+            for rule, regex in compiled:
+                if rule.id not in multiline_rules:
+                    continue
+                if any((rule.id, ln_no) in line_hits for ln_no in range(line_no, min(len(lines) + 1, line_no + 3))):
+                    continue
+                key = (rule.id, rel, line_no)
+                if key in seen_multiline:
+                    continue
+                if regex.search(joined):
+                    seen_multiline.add(key)
+                    effective_sev = (
+                        (rule.markdown_severity or rule.severity) if is_markdown else rule.severity
+                    )
+                    _add_finding(
+                        rule.id,
+                        effective_sev,
+                        rel,
+                        line_no,
+                        is_script,
+                        f"{rule.message} (multi-line)",
+                        rule.plain_explanation,
+                        joined,
                     )
 
     return {
@@ -319,9 +532,13 @@ def detect_environment(skill_dir: Path) -> dict[str, Any]:
         if win_cmd_pattern.search(text):
             has_win_only = True
 
-        for match in cli_pattern.finditer(text):
+        cli_scan_text = text
+        if suffix in MARKDOWN_EXTENSIONS:
+            code_spans = re.findall(r"```[\s\S]*?```|`[^`\n]+`", text)
+            cli_scan_text = "\n".join(code_spans)
+        for match in cli_pattern.finditer(cli_scan_text):
             cli_found.add(match.group(1))
-        if go_cli_pattern.search(text):
+        if go_cli_pattern.search(cli_scan_text):
             cli_found.add("go")
         for match in env_pattern.finditer(text):
             env_vars.add(match.group(1))
