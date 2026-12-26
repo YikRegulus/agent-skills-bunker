@@ -28,7 +28,7 @@ def run_web_server(
     *,
     workspace_path: str | Path,
     host: str | None = None,
-    port: int = 8765,
+    port: int = 18765,
     log_level: str | None = None,
     open_browser: bool = True,
 ) -> None:

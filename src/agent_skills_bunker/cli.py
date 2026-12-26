@@ -451,7 +451,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_web = sub.add_parser("web", aliases=["serve"], parents=[common], help="Launch local interactive Web Workbench")
     p_web.add_argument("--host", default=None)
-    p_web.add_argument("--port", type=int, default=8765)
+    p_web.add_argument("--port", type=int, default=18765)
     p_web.add_argument("--no-open", action="store_true")
 
     return parser
