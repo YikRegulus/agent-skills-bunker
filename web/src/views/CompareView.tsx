@@ -39,11 +39,15 @@ export const CompareView: React.FC<Props> = ({ skills, initialSelected, onChange
 
   const runCompare = (save = false) => {
     if (picked.length < 2) return onNotify("请至少选择 2 个 Skill 进行横向对比", "error");
+    const autoSlug =
+      picked.length <= 3
+        ? picked.join("-vs-")
+        : `${picked.slice(0, 3).join("-vs-")}-plus-${picked.length - 3}`;
     return runWithNotify(
       async () => {
         const res = await apiRequest("/api/v1/compare", {
           method: "POST",
-          body: JSON.stringify({ skill_ids: picked, save_slug: save ? slug || picked.join("-vs-") : undefined }),
+          body: JSON.stringify({ skill_ids: picked, save_slug: save ? slug || autoSlug : undefined }),
         });
         setResult(res);
         if (save) await loadReports();
@@ -72,7 +76,17 @@ export const CompareView: React.FC<Props> = ({ skills, initialSelected, onChange
   return (
     <div className="space-y-4">
       <div className="panel space-y-3 p-4">
-        <h3 className="text-sm font-semibold">选择 2~4 个同类 Skill 横向对比</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">选择至少 2 个同类 Skill 横向对比</h3>
+          <div className="flex items-center gap-2 text-xs" style={{ color: "var(--ink-muted)" }}>
+            <span>已选 {picked.length} 个</span>
+            {picked.length > 0 && (
+              <button onClick={() => setPicked([])} className="btn-ghost px-2 py-0.5 text-xs">
+                清空
+              </button>
+            )}
+          </div>
+        </div>
         <div className="flex flex-wrap gap-2">
           {skills.map((s) => {
             const on = picked.includes(s.id);
